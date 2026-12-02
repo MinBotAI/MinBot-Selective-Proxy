@@ -47,7 +47,7 @@ struct Feed: Decodable {
         } catch { guard started == revision else { return }; feedStatus = domains.isEmpty ? "规则读取失败" : "更新失败 · 显示上次结果" }
     }
 
-    func editDomain(_ domain: String, remove: Bool) async -> Bool {
+    func apply(additions: [String], removals: [String]) async -> Bool {
         guard !editing else { return false }
         guard current.user != nil else {
             actionError = "请先点击「账号设置」，保存代理账号和密码。"
@@ -57,32 +57,41 @@ struct Feed: Decodable {
         revision += 1
         actionError = ""
         defer { editing = false }
-        do {
-            domains = try await Task.detached {
-                let process = Process(), pipe = Pipe()
-                process.executableURL = resources.appendingPathComponent("minbot-proxy")
-                process.arguments = [remove ? "remove-domain" : "add-domain", domain]
-                var env = ProcessInfo.processInfo.environment
-                env["MINBOT_DOMAINS_JSON"] = "1"
-                process.environment = env
-                process.standardOutput = pipe
-                process.standardError = pipe
-                try process.run()
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                process.waitUntilExit()
-                guard process.terminationStatus == 0 else {
-                    let detail = String(decoding: data.prefix(500), as: UTF8.self)
-                    throw NSError(domain: "Proxy", code: Int(process.terminationStatus),
-                                  userInfo: [NSLocalizedDescriptionKey: detail])
+        let changes = additions.map { ($0, false) } + removals.map { ($0, true) }
+        for (index, change) in changes.enumerated() {
+            let (domain, remove) = change
+            feedStatus = "正在更新 " + String(index + 1) + " / " + String(changes.count)
+            do {
+                if remove && domains.contains(domain) && domains.count <= 1 {
+                    throw NSError(domain: "Proxy", code: 1, userInfo: [NSLocalizedDescriptionKey: "列表至少保留一个网站"])
                 }
-                return try JSONDecoder().decode([String].self, from: data).sorted()
-            }.value
-            feedStatus = remove ? "已删除域名" : "已添加域名"
-            return true
-        } catch {
-            actionError = error.localizedDescription
-            return false
+                domains = try await Task.detached {
+                    let process = Process(), pipe = Pipe()
+                    process.executableURL = resources.appendingPathComponent("minbot-proxy")
+                    process.arguments = [remove ? "remove-domain" : "add-domain", domain]
+                    var env = ProcessInfo.processInfo.environment
+                    env["MINBOT_DOMAINS_JSON"] = "1"
+                    process.environment = env
+                    process.standardOutput = pipe
+                    process.standardError = pipe
+                    try process.run()
+                    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                    process.waitUntilExit()
+                    guard process.terminationStatus == 0 else {
+                        let detail = String(decoding: data.prefix(500), as: UTF8.self)
+                        throw NSError(domain: "Proxy", code: Int(process.terminationStatus),
+                                      userInfo: [NSLocalizedDescriptionKey: detail])
+                    }
+                    return try JSONDecoder().decode([String].self, from: data).sorted()
+                }.value
+            } catch {
+                actionError = "已确认 " + String(index) + " 项，停在 " + domain + "：" + error.localizedDescription
+                feedStatus = "更新中断"
+                return false
+            }
         }
+        feedStatus = "已更新 " + String(changes.count) + " 项"
+        return true
     }
 
     func sample() async {
@@ -121,63 +130,36 @@ struct Panel: View {
     @State private var details = false
     @State private var chosenMode = "selective"
     private let accent = Color.indigo
-    @State private var search = ""
-    @State private var selected: String?
-    @State private var adding = false
-    @State private var removing = false
-    @State private var draft = ""
+    @State private var managing = false
     private var displayedNode: String? {
         monitor.current.pid == nil ? monitor.endpoint.node : monitor.current.node
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 15) {
-            HStack {
-                Image(nsImage: NSImage(contentsOf: resources.appendingPathComponent("ProxyMark.png"))!)
-                    .resizable().interpolation(.high).scaledToFit().frame(width: 56, height: 56)
-                    .accessibilityLabel("敏矩阵代理")
-                VStack(alignment: .leading) {
-                    Text("Selective Proxy").font(.title.bold())
-                    Text(monitor.current.pid == nil ? "配置节点  " + monitor.endpoint.node : "当前节点  " + (monitor.current.node ?? "旧版服务未提供")).font(.system(.body, design: .monospaced))
-                    if displayedNode == "142.11.254.133" {
-                        Label("美国 · 加利福尼亚州 · 洛杉矶", systemImage: "mappin")
-                            .font(.caption).foregroundStyle(.secondary)
-                            .help("部署记录为洛杉矶。公网 IP 定位：美国 · 得克萨斯州 · 达拉斯")
-                    }
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 8) {
-                    HStack(spacing: 5) {
-                        Circle().fill(monitor.current.pid == nil ? Color.secondary : Color.green).frame(width: 7, height: 7)
-                        Text(monitor.current.pid == nil ? monitor.current.status : (monitor.current.mode == "global" ? "全局代理中" : "按需代理中"))
-                    }.font(.callout.weight(.medium))
+        GeometryReader { geometry in
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    Image(nsImage: NSImage(contentsOf: resources.appendingPathComponent("ProxyMark.png"))!)
+                        .resizable().scaledToFit().frame(width: 40, height: 40).accessibilityHidden(true)
+                    Text("Selective Proxy").font(.system(size: 22, weight: .semibold))
+                    Spacer()
                     Button { monitor.command("configure") } label: {
                         Label("账号设置", systemImage: "person.crop.circle")
                     }.buttonStyle(.link)
-                }
-            }
-            HStack(spacing: 10) {
-                modeCard("selective", "按需代理", "指定网站和应用", "point.3.connected.trianglepath.dotted")
-                modeCard("global", "全局代理", "公网 TCP 走代理", "globe")
-            }
-            .onChange(of: monitor.current.mode) { mode in
-                if let mode { chosenMode = mode }
-            }
-            HStack(spacing: 10) {
-                if monitor.current.pid == nil || monitor.current.mode != chosenMode {
-                    Button { monitor.command(chosenMode) } label: {
-                        Label(monitor.current.pid == nil ? "连接代理" : "切换模式",
-                              systemImage: monitor.current.pid == nil ? "power" : "arrow.left.arrow.right")
-                            .font(.body.weight(.semibold)).padding(.horizontal, 12)
-                    }.buttonStyle(.borderedProminent).controlSize(.large).tint(accent)
-                }
-                if monitor.current.pid != nil {
-                    Button { monitor.command("stop") } label: {
-                        Label("断开连接", systemImage: "power")
-                    }.controlSize(.large)
-                }
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            if !monitor.actionError.isEmpty { Text(monitor.actionError).foregroundStyle(.red) }
+                }.padding(.horizontal, 24).padding(.vertical, 12)
+                Divider()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if geometry.size.width >= 850 {
+                            HStack(alignment: .top, spacing: 20) {
+                                nodeCard.frame(maxWidth: .infinity)
+                                modes.frame(maxWidth: .infinity)
+                            }
+                        } else {
+                            nodeCard
+                            modes
+                        }
+                        if !monitor.actionError.isEmpty { Text(monitor.actionError).foregroundStyle(.red) }
             GroupBox {
                 DisclosureGroup("连接详情", isExpanded: $details) {
                     VStack(alignment: .leading) {
@@ -192,37 +174,86 @@ struct Panel: View {
                     }
                 }.padding(5)
             }
-            HStack {
-                Text("代理网站列表").font(.headline)
-                Text(String(monitor.domains.count)).foregroundStyle(.secondary)
-                Spacer()
-                Text(monitor.feedStatus).font(.caption).foregroundStyle(.secondary)
-                Button { Task { await monitor.refreshRules() } } label: { Image(systemName: "arrow.clockwise") }.help("刷新规则")
+                    }.padding(.horizontal, 24).padding(.vertical, 18)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+                Divider()
+            Group {
+                HStack(spacing: 12) {
+                    Image(systemName: "globe").font(.title2).foregroundStyle(accent)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("代理网站列表").font(.headline)
+                        Text("共 " + String(monitor.domains.count) + " 个网站 · " + monitor.feedStatus)
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button { managing = true } label: { Label("管理网站", systemImage: "list.bullet") }
+                }.padding(.horizontal, 24).padding(.vertical, 12)
             }
-            HStack {
-                TextField("搜索网站", text: $search).textFieldStyle(.roundedBorder)
-                Button { draft = ""; adding = true } label: { Label("添加网站", systemImage: "plus") }
-                Button { removing = true } label: { Label("移除", systemImage: "minus") }
-                    .disabled(selected == nil || !monitor.domains.contains(selected ?? "") || monitor.domains.count <= 1)
-            }.disabled(monitor.editing)
-            .onChange(of: search) { _ in selected = nil }
-            .alert("添加到共享代理列表", isPresented: $adding) {
-                TextField("example.com", text: $draft)
-                Button("取消", role: .cancel) {}
-                Button("添加") { let domain = draft; Task { _ = await monitor.editDomain(domain, remove: false) } }
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            .alert("从共享代理列表移除网站？", isPresented: $removing, presenting: selected) { domain in
-                Button("取消", role: .cancel) {}
-                Button("删除", role: .destructive) { Task { if await monitor.editDomain(domain, remove: true) { selected = nil } } }
-            } message: { domain in Text(domain) }
-            List(monitor.domains.filter { search.isEmpty || $0.localizedCaseInsensitiveContains(search) }, id: \.self, selection: $selected) {
-                Text($0).font(.system(.body, design: .monospaced)).tag($0)
-            }.listStyle(.inset)
-        }.padding(22).frame(minWidth: 560,minHeight: 480)
+        }.frame(minWidth: 560, minHeight: 400)
+        .sheet(isPresented: $managing) { WebsiteManager(monitor: monitor) }
         .task { while !Task.isCancelled { await monitor.sample(); try? await Task.sleep(nanoseconds: 2_000_000_000) } }
         .task { while !Task.isCancelled { await monitor.refreshRules(); try? await Task.sleep(nanoseconds: 30_000_000_000) } }
     }
+    private var nodeCard: some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Text(monitor.current.pid == nil ? "配置节点" : "当前节点")
+                        .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                    Circle().fill(monitor.current.pid == nil ? Color.secondary : .green)
+                        .frame(width: 6, height: 6)
+                    Text(monitor.current.pid == nil ? monitor.current.status :
+                            (monitor.current.mode == "global" ? "全局代理中" : "按需代理中"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Text(displayedNode ?? "旧版服务未提供").font(.system(size: 22, weight: .medium, design: .monospaced))
+                if displayedNode == "142.11.254.133" {
+                    HStack(spacing: 6) {
+                        Text("🇺🇸").font(.title3).accessibilityHidden(true)
+                        Text("美国 · 加利福尼亚州 · 洛杉矶").font(.callout)
+                    }.help("部署记录为洛杉矶。公网 IP 定位：美国 · 得克萨斯州 · 达拉斯")
+                }
+            }
+            Spacer(minLength: 0)
+            ViewThatFits(in: .horizontal) {
+                connectionActions
+                VStack(alignment: .trailing) { actionButtons }
+            }
+        }.padding(16)
+            .background(RoundedRectangle(cornerRadius: 12).fill(accent.opacity(0.055)))
+    }
+
+    private var connectionActions: some View { HStack(spacing: 6) { actionButtons } }
+
+    @ViewBuilder private var actionButtons: some View {
+                if monitor.current.pid == nil || monitor.current.mode != chosenMode {
+                    Button { monitor.command(chosenMode) } label: {
+                        Label(monitor.current.pid == nil ? "连接代理" : "切换模式",
+                              systemImage: monitor.current.pid == nil ? "power" : "arrow.left.arrow.right")
+                            .font(.body.weight(.semibold)).padding(.horizontal, 12)
+                    }.buttonStyle(.borderedProminent).controlSize(.large).tint(accent)
+                }
+                if monitor.current.pid != nil {
+                    Button { monitor.command("stop") } label: {
+                        Label("断开连接", systemImage: "power")
+                    }.controlSize(.large)
+                }
+    }
+
+    private var modes: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("代理模式").font(.headline)
+            HStack(spacing: 10) {
+                modeCard("selective", "按需代理", "指定网站和应用", "point.3.connected.trianglepath.dotted")
+                modeCard("global", "全局代理", "公网 TCP 走代理", "globe")
+            }
+        }.onChange(of: monitor.current.mode) { mode in
+            if let mode { chosenMode = mode }
+        }
+    }
+
     private func modeCard(_ mode: String, _ title: String, _ subtitle: String, _ symbol: String) -> some View {
         let active = chosenMode == mode
         return Button { chosenMode = mode } label: {
@@ -250,6 +281,136 @@ struct Panel: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+private struct WebsiteManager: View {
+    @ObservedObject var monitor: Monitor
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+    @State private var selected: Set<String> = []
+    @State private var originals: Set<String> = []
+    @State private var draft = ""
+    @State private var stage = Stage.browse
+    @State private var deleting = false
+    private enum Stage { case browse, edit, review }
+
+    private var matches: [String] {
+        monitor.domains.filter { search.isEmpty || $0.localizedCaseInsensitiveContains(search) }
+    }
+    private var entries: [String] {
+        draft.split(whereSeparator: { $0.isWhitespace || $0 == "," || $0 == "，" }).map(String.init)
+    }
+    private var desired: Set<String> { Set(entries.compactMap(normalized)) }
+    private var invalid: String? { entries.first { normalized($0) == nil } }
+    private var additions: [String] { desired.subtracting(monitor.domains).sorted() }
+    private var removals: [String] { originals.intersection(monitor.domains).subtracting(desired).sorted() }
+    private var valid: Bool {
+        invalid == nil && (!additions.isEmpty || !removals.isEmpty)
+            && monitor.domains.count + additions.count > removals.count
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label(stage == .browse ? "管理网站" : stage == .review ? "确认共享列表变更" :
+                      (originals.isEmpty ? "添加网站" : "编辑所选网站"),
+                      systemImage: stage == .browse ? "globe" : "square.and.pencil").font(.title2.bold())
+                Spacer()
+                if stage == .browse { Button("完成") { dismiss() }.keyboardShortcut(.cancelAction) }
+            }
+            if stage == .browse { browser }
+            if stage == .edit {
+                Text("每行一个域名或网址").font(.callout).foregroundStyle(.secondary)
+                TextEditor(text: $draft).font(.system(.body, design: .monospaced))
+                    .accessibilityLabel("待编辑的网站")
+                    .border(Color.secondary.opacity(0.3))
+                if let bad = invalid { Text("无效网址：" + bad).foregroundStyle(.red) }
+                else if !draft.isEmpty && additions.isEmpty && removals.isEmpty { Text("网站已在列表中").foregroundStyle(.secondary) }
+                if monitor.domains.count + additions.count <= removals.count { Text("列表至少保留一个网站").foregroundStyle(.red) }
+                HStack { Spacer(); Button("取消") { stage = .browse }
+                    Button("预览更改") { stage = .review }.keyboardShortcut(.defaultAction).disabled(!valid)
+                }
+            }
+            if stage == .review {
+                List {
+                    if !additions.isEmpty {
+                        Section("添加 · " + String(additions.count)) {
+                            ForEach(additions, id: \.self) { Text($0) }
+                        }
+                    }
+                    if !removals.isEmpty {
+                        Section("移除 · " + String(removals.count)) {
+                            ForEach(removals, id: \.self) { Text($0) }
+                        }
+                    }
+                }
+                if monitor.editing { Text(monitor.feedStatus) }
+                if !monitor.actionError.isEmpty { Text(monitor.actionError).foregroundStyle(.red).textSelection(.enabled) }
+                HStack { Spacer(); Button("返回") { stage = deleting ? .browse : .edit }
+                    Button("应用更改") {
+                        let add = additions, remove = removals
+                        Task {
+                            if await monitor.apply(additions: add, removals: remove) {
+                                selected.removeAll()
+                                stage = .browse
+                            }
+                        }
+                    }.buttonStyle(.borderedProminent).disabled(!valid)
+                }
+            }
+        }.padding(22).frame(width: 540, height: 420)
+            .disabled(monitor.editing).interactiveDismissDisabled(monitor.editing)
+    }
+
+    private var browser: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                TextField("搜索网站", text: $search).textFieldStyle(.roundedBorder).accessibilityLabel("搜索网站")
+                Button { start([], remove: false) } label: { Label("添加", systemImage: "plus") }
+                    .buttonStyle(.borderedProminent)
+            }
+            HStack {
+                if selected.isEmpty { Text("共 " + String(matches.count) + " 项").foregroundStyle(.secondary) }
+                else {
+                    Text("已选 " + String(selected.count) + " 项")
+                    Button("编辑") { start(selected, remove: false) }
+                    Button("移除") { start(selected, remove: true) }
+                        .disabled(selected.count >= monitor.domains.count)
+                }
+                Spacer()
+                Button("全选结果") { selected = Set(matches) }.disabled(matches.isEmpty)
+                if !selected.isEmpty { Button("取消选择") { selected.removeAll() } }
+            }.controlSize(.small)
+            List(matches, id: \.self) { domain in
+                Toggle(domain, isOn: Binding(get: { selected.contains(domain) }, set: { checked in
+                    if checked { selected.insert(domain) } else { selected.remove(domain) }
+                })).toggleStyle(.checkbox)
+            }.overlay { if matches.isEmpty { Text(search.isEmpty ? monitor.feedStatus : "没有匹配的网站").foregroundStyle(.secondary) } }
+        }.onChange(of: search) { _ in selected.removeAll() }
+            .onChange(of: monitor.domains) { list in selected.formIntersection(list) }
+    }
+
+    private func start(_ targets: Set<String>, remove: Bool) {
+        originals = targets
+        deleting = remove
+        draft = remove ? "" : targets.sorted().joined(separator: "\n")
+        monitor.actionError = ""
+        stage = remove ? .review : .edit
+    }
+
+    private func normalized(_ draft: String) -> String? {
+        let value = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let address = value.contains("://") ? value : "https://" + value
+        guard let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased()),
+              url.user == nil, url.password == nil, let host = url.host?.lowercased() else { return nil }
+        var domain = host.hasPrefix("*.") ? String(host.dropFirst(2)) : host
+        if domain.hasSuffix(".") { domain.removeLast() }
+        let labels = domain.components(separatedBy: ".")
+        guard domain.utf8.count <= 253, labels.allSatisfy({
+            $0.range(of: #"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"#, options: .regularExpression) != nil
+        }) else { return nil }
+        return domain
+    }
+
+}
 @main struct ProxyApp: App {
-    var body: some Scene { WindowGroup("Selective Proxy") { Panel() }.defaultSize(width: 620,height: 580) }
+    var body: some Scene { WindowGroup("Selective Proxy") { Panel() }.defaultSize(width: 650, height: 430) }
 }
