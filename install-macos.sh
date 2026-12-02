@@ -106,7 +106,7 @@ r=c["route"]
 r["rules"]=[rule for rule in r["rules"] if rule.get("action") in ("sniff","hijack-dns")] + [
     {"port": 53, "action": "hijack-dns"},
     {"ip_is_private": True, "action": "route", "outbound": "direct"},
-    {"network": "udp", "action": "reject"}]
+    {"network": "udp", "action": "route", "outbound": "direct"}]
 r.pop("rule_set")
 r["final"]="minbot-egress"
 print(json.dumps(c))'

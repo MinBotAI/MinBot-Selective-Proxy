@@ -90,6 +90,25 @@ async def test_tls_client_hello_reader_accepts_fragmented_records() -> None:
     assert buffered == fragmented
 
 
+def test_macos_global_mode_allows_udp_direct_and_proxies_tcp() -> None:
+    installer = Path(__file__).resolve().parents[1] / "install-macos.sh"
+    result = subprocess.run(
+        ["bash", str(installer), "_print-template", "global"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    route = json.loads(result.stdout)["route"]
+    routing_rules = [rule for rule in route["rules"] if rule["action"] != "sniff"]
+    assert routing_rules == [
+        {"protocol": "dns", "action": "hijack-dns"},
+        {"port": 53, "action": "hijack-dns"},
+        {"ip_is_private": True, "action": "route", "outbound": "direct"},
+        {"network": "udp", "action": "route", "outbound": "direct"},
+    ]
+    assert route["final"] == "minbot-egress"
+
+
 def test_macos_tun_template_preserves_allowlisted_domains_for_http_proxy() -> None:
     repository = Path(__file__).resolve().parents[1]
     result = subprocess.run(

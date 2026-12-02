@@ -158,7 +158,7 @@ struct Panel: View {
             }
             HStack(spacing: 10) {
                 modeCard("selective", "按需代理", "指定网站和应用", "point.3.connected.trianglepath.dotted")
-                modeCard("global", "全局代理", "整台 Mac 的网络连接", "globe")
+                modeCard("global", "全局代理", "公网 TCP 走代理", "globe")
             }
             .onChange(of: monitor.current.mode) { mode in
                 if let mode { chosenMode = mode }
@@ -188,7 +188,7 @@ struct Panel: View {
                         metric("TUN 下载", monitor.speed[1])
                         metric("网络接口", monitor.current.interface ?? "—")
                     }.padding(.vertical, 8)
-                    Text("全局模式代理公网 TCP，局域网直连，公网 UDP 阻止。").font(.caption).foregroundStyle(.secondary)
+                    Text("全局模式下，公网 TCP 走代理，局域网直连。公网 UDP 默认直连，对方可见本地网络的出口 IP。").font(.caption).foregroundStyle(.secondary)
                     }
                 }.padding(5)
             }
