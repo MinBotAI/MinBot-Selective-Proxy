@@ -87,3 +87,13 @@ def test_add_domain_rejects_invalid_input_without_reading_keychain(cli_env, doma
     assert result.returncode == 2
     assert "Invalid domain" in result.stderr
     assert not Path(cli_env["TEST_CONFIG_FILE"]).exists()
+
+
+def test_remove_confirms_absence_and_uses_delete(cli_env):
+    def remove(domain):
+        return subprocess.run(["bash", str(SCRIPT), "remove-domain", domain],
+                              env=cli_env, capture_output=True, text=True)
+    assert remove("Removed.Example.").returncode == 0
+    args = Path(cli_env["TEST_ARGUMENTS_FILE"]).read_text().splitlines()
+    assert args[-3:] == ["--request", "DELETE", "https://minbot-egress.local:31528/api/domains/removed.example"]
+    assert remove("example.com").returncode != 0

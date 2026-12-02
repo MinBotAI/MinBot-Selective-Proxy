@@ -256,7 +256,7 @@ def test_macos_installer_reports_its_version() -> None:
         text=True,
     )
 
-    assert result.stdout.strip() == "minbot-proxy 1.4.1"
+    assert result.stdout.strip() == "minbot-proxy 1.5.0"
 
 
 def test_tls_certificate_and_key_must_be_configured_together(monkeypatch) -> None:
