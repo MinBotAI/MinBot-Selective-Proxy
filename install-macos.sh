@@ -4,7 +4,8 @@
 set -euo pipefail
 
 readonly SCRIPT_REPOSITORY="${MINBOT_PROXY_GIT_URL:-https://github.com/MinBotAI/MinBot-Selective-Proxy.git}"
-readonly VERSION="1.4.1"
+readonly VERSION="1.5.0"
+ROUTING_MODE=selective
 readonly KEYCHAIN_SERVICE="ai.minbot.selective-proxy"
 readonly MANAGEMENT_API_URL="https://minbot-egress.local:31528/api/domains"
 readonly MANAGEMENT_API_RESOLVE="minbot-egress.local:31528:142.11.254.133"
@@ -26,9 +27,10 @@ Usage:
   minbot-proxy install     Install or update the CLI, sing-box, and credentials
   minbot-proxy configure   Change the proxy username or Keychain password
   minbot-proxy add-domain <domain>  Add a root domain using saved credentials
+  minbot-proxy remove-domain <domain>  Remove a shared allowlist rule
   minbot-proxy check       Validate the generated sing-box configuration
   minbot-proxy run         Run the all-app TUN proxy in the foreground
-  minbot-proxy enable      Enable and start automatic background operation
+  minbot-proxy enable [selective|global]  Enable and start automatic background operation
   minbot-proxy disable     Stop and disable automatic background operation
   minbot-proxy status      Live status monitor (q to quit; refreshes every 2s)
   minbot-proxy status --once  Print one readable status snapshot
@@ -78,6 +80,8 @@ emit_launchd_plist() {
     <string>-c</string>
     <string>${DAEMON_CONFIG}</string>
   </array>
+  <key>EnvironmentVariables</key>
+  <dict><key>MINBOT_ROUTING_MODE</key><string>${ROUTING_MODE}</string></dict>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
@@ -94,6 +98,24 @@ EOF
 }
 
 emit_sing_box_config() {
+  if [[ "${ROUTING_MODE}" == global ]]; then
+    emit_selective_config | python3 -c 'import json,sys
+c=json.load(sys.stdin)
+c["inbounds"][0]["address"].append("fdfe:dcba:9876::1/126")
+r=c["route"]
+r["rules"]=[rule for rule in r["rules"] if rule.get("action") in ("sniff","hijack-dns")] + [
+    {"port": 53, "action": "hijack-dns"},
+    {"ip_is_private": True, "action": "route", "outbound": "direct"},
+    {"network": "udp", "action": "route", "outbound": "direct"}]
+r.pop("rule_set")
+r["final"]="minbot-egress"
+print(json.dumps(c))'
+  else
+    emit_selective_config
+  fi
+}
+
+emit_selective_config() {
   cat <<'JSON'
 {
   "log": {
@@ -361,10 +383,12 @@ render_private_config() {
   unset password
 }
 
-add_domain() {
+edit_domain() {
+  local operation="$1"
+  shift
   require_macos
   if [[ "$#" -ne 1 ]]; then
-    echo "Usage: minbot-proxy add-domain <domain>" >&2
+    echo "Usage: minbot-proxy ${operation}-domain <domain>" >&2
     return 2
   fi
   if [[ ! -s "${USERNAME_FILE}" ]]; then
@@ -382,10 +406,11 @@ add_domain() {
     "${KEYCHAIN_SERVICE}" \
     "${MANAGEMENT_API_URL}" \
     "${MANAGEMENT_API_RESOLVE}" \
-    "${MANAGEMENT_API_PUBLIC_KEY}" <<'PY_ADD_DOMAIN'
+    "$operation" "${MANAGEMENT_API_PUBLIC_KEY}" <<'PY_ADD_DOMAIN'
 import json
 import re
 import shutil
+import os
 import subprocess
 import sys
 
@@ -406,7 +431,7 @@ def curl_config_quote(value):
     return "".join(replacements.get(character, character) for character in value)
 
 
-raw_domain, username_path, keychain_service, api_url, api_resolve, public_key = sys.argv[1:]
+raw_domain, username_path, keychain_service, api_url, api_resolve, operation, public_key = sys.argv[1:]
 domain = raw_domain.strip().casefold().rstrip(".").removeprefix("*.")
 try:
     domain = domain.encode("idna").decode("ascii")
@@ -441,6 +466,8 @@ if credentials.returncode:
     fail("Unable to read the proxy password from Keychain. Run: minbot-proxy configure")
 password = credentials.stdout.rstrip("\n")
 curl_config = f'user = "{curl_config_quote(username)}:{curl_config_quote(password)}"\n'
+method_args = (["--data", json.dumps({"domain": domain}, separators=(",", ":")), api_url]
+               if operation == "add" else ["--request", "DELETE", api_url + "/" + domain])
 request = subprocess.run(
     [
         curl,
@@ -465,9 +492,7 @@ request = subprocess.run(
         public_key,
         "--header",
         "Content-Type: application/json",
-        "--data",
-        json.dumps({"domain": domain}, separators=(",", ":")),
-        api_url,
+        *method_args,
     ],
     input=curl_config,
     capture_output=True,
@@ -483,8 +508,11 @@ try:
     domains = response["domains"]
 except (json.JSONDecodeError, KeyError, TypeError):
     fail("The proxy returned an invalid allowlist response.")
-if not isinstance(domains, list) or domain not in domains:
-    fail("The proxy did not confirm the new domain.")
+if not isinstance(domains, list) or ((domain in domains) != (operation == "add")):
+    fail("The proxy did not confirm the requested change.")
+if os.environ.get("MINBOT_DOMAINS_JSON") == "1":
+    print(json.dumps(domains))
+    raise SystemExit(0)
 print(f"Allowlist updated: {domain} ({len(domains)} domains)")
 print("Clients will refresh the remote rules within about 5 minutes.")
 PY_ADD_DOMAIN
@@ -516,6 +544,9 @@ enable_daemon() {
   sing-box check -c "${RUNTIME_CONFIG}"
   LAUNCHD_PLIST_TEMP="$(mktemp "${TMPDIR:-/tmp}/minbot-launchd.XXXXXX")"
   emit_launchd_plist "${sing_box_path}" > "${LAUNCHD_PLIST_TEMP}"
+  local node
+  node="$(/usr/bin/plutil -extract outbounds.0.server raw "${RUNTIME_CONFIG}")"
+  /usr/bin/plutil -insert EnvironmentVariables.MINBOT_PROXY_NODE -string "$node" "${LAUNCHD_PLIST_TEMP}"
   /usr/bin/plutil -lint "${LAUNCHD_PLIST_TEMP}" >/dev/null
   sudo install -d -m 0700 "${DAEMON_DIR}"
   sudo install -m 0600 -o root -g wheel "${RUNTIME_CONFIG}" "${DAEMON_CONFIG}"
@@ -803,6 +834,13 @@ install_all() {
 }
 
 case "${1:-install}" in
+  enable|run|check|_print-template)
+    ROUTING_MODE="${2:-selective}"
+    case "$ROUTING_MODE" in selective|global) ;; *) echo "Expected selective or global" >&2; exit 2;; esac
+    ;;
+esac
+
+case "${1:-install}" in
   install)
     install_all
     ;;
@@ -810,8 +848,8 @@ case "${1:-install}" in
     require_macos
     configure_credentials
     ;;
-  add-domain)
-    add_domain "${@:2}"
+  add-domain|remove-domain)
+    edit_domain "${1%-domain}" "${@:2}"
     ;;
   check)
     check_config
