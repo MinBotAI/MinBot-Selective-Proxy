@@ -12,6 +12,14 @@
 
 ## macOS 全 App
 
+使用 Mac 控制面板时，首次点击「连接代理」会打开代理账号设置。账号密码保存在登录钥匙串。
+连接、切换模式和断开通过 macOS 系统授权框完成。命令行客户端仍可在终端使用。
+
+从中国大陆连接时，客户端接管 IPv4、IPv6 及 53 端口的 DNS 请求，已知域名的 HTTPS 连接直接开始拨号。
+按需模式覆盖 Codex 桌面版和独立的 `codex` 进程。全局模式下，Google 搜索和 Codex 的 QUIC
+会回退到代理支持的 TCP。若 Google 首页跳到香港，可在「连接详情」点击「打开美国 Google」，
+允许浏览器保存 Google 的地区偏好；搜索结果地区可在 Google 搜索设置中选择美国。
+
 ```bash
 curl --fail --silent --show-error --location \
   --proto '=https' --tlsv1.2 \

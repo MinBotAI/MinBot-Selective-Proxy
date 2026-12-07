@@ -4,7 +4,7 @@
 set -euo pipefail
 
 readonly SCRIPT_REPOSITORY="${MINBOT_PROXY_GIT_URL:-https://github.com/MinBotAI/MinBot-Selective-Proxy.git}"
-readonly VERSION="1.5.0"
+readonly VERSION="1.5.1"
 ROUTING_MODE=selective
 readonly KEYCHAIN_SERVICE="ai.minbot.selective-proxy"
 readonly MANAGEMENT_API_URL="https://minbot-egress.local:31528/api/domains"
@@ -101,11 +101,17 @@ emit_sing_box_config() {
   if [[ "${ROUTING_MODE}" == global ]]; then
     emit_selective_config | python3 -c 'import json,sys
 c=json.load(sys.stdin)
-c["inbounds"][0]["address"].append("fdfe:dcba:9876::1/126")
 r=c["route"]
-r["rules"]=[rule for rule in r["rules"] if rule.get("action") in ("sniff","hijack-dns")] + [
-    {"port": 53, "action": "hijack-dns"},
+quic_targets = {"type": "logical", "mode": "or", "rules": [
+    {"domain_suffix": ["google.com", "google.com.hk", "chatgpt.com", "openai.com"]},
+    {"process_name": ["codex"]},
+    {"process_path_regex": [r"/(ChatGPT|Codex)\.app/Contents/"]}
+]}
+r["rules"] = [rule for rule in r["rules"] if rule["action"] in ("sniff", "hijack-dns")] + [
     {"ip_is_private": True, "action": "route", "outbound": "direct"},
+    {"type": "logical", "mode": "and", "rules": [
+        {"network": "udp", "port": 443}, quic_targets
+    ], "action": "reject"},
     {"network": "udp", "action": "route", "outbound": "direct"}]
 r.pop("rule_set")
 r["final"]="minbot-egress"
@@ -132,7 +138,7 @@ emit_selective_config() {
     {
       "type": "tun",
       "tag": "tun-in",
-      "address": ["172.19.0.1/30"],
+      "address": ["172.19.0.1/30", "fdfe:dcba:9876::1/126"],
       "auto_route": true,
       "strict_route": true,
       "stack": "system"
@@ -179,6 +185,8 @@ emit_selective_config() {
       "tag": "minbot-egress",
       "server": "142.11.254.133",
       "server_port": 31528,
+      "tcp_keep_alive": "30s",
+      "tcp_keep_alive_interval": "15s",
       "username": "REPLACE_WITH_USERNAME",
       "password": "REPLACE_WITH_PASSWORD",
       "tls": {
@@ -197,14 +205,18 @@ emit_selective_config() {
     "default_domain_resolver": "alidns-doh",
     "rules": [
       {
-        "network": "tcp",
-        "port": 443,
+        "type": "logical",
+        "mode": "and",
+        "rules": [
+          {"network": "tcp", "port": 443},
+          {"domain_regex": [".+"], "invert": true}
+        ],
         "action": "sniff",
         "sniffer": ["tls"],
         "timeout": "300ms"
       },
       {
-        "protocol": "dns",
+        "port": 53,
         "action": "hijack-dns"
       },
       {
@@ -237,6 +249,12 @@ emit_selective_config() {
       {
         "network": "tcp",
         "process_path_regex": ["/(ChatGPT|Codex)\\.app/Contents/"],
+        "action": "route",
+        "outbound": "minbot-egress"
+      },
+      {
+        "network": "tcp",
+        "process_name": ["codex"],
         "action": "route",
         "outbound": "minbot-egress"
       },
@@ -368,19 +386,34 @@ render_private_config() {
     exit 1
   fi
 
-  local username password
-  username="$(<"${USERNAME_FILE}")"
-  password="$(security find-generic-password \
-    -a "${username}" \
-    -s "${KEYCHAIN_SERVICE}" \
-    -w)"
   RUNTIME_CONFIG="$(mktemp "${TMPDIR:-/tmp}/minbot-sing-box.XXXXXX")"
-  chmod 600 "${RUNTIME_CONFIG}"
+  trap cleanup_runtime_config EXIT
   emit_sing_box_config > "${RUNTIME_CONFIG}"
-  /usr/bin/plutil -replace outbounds.0.username -string "${username}" "${RUNTIME_CONFIG}"
-  /usr/bin/plutil -replace outbounds.0.password -string "${password}" "${RUNTIME_CONFIG}"
-  /usr/bin/plutil -replace experimental.clash_api.secret -string "$(openssl rand -hex 32)" "${RUNTIME_CONFIG}"
-  unset password
+  /usr/bin/python3 - "${RUNTIME_CONFIG}" "${USERNAME_FILE}" "${KEYCHAIN_SERVICE}" <<'PY_CONFIG'
+import json
+import re
+import secrets
+import subprocess
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+username = Path(sys.argv[2]).read_text().rstrip("\n")
+password = subprocess.check_output([
+    "/usr/bin/security", "find-generic-password", "-a", username, "-s", sys.argv[3], "-w",
+]).decode().removesuffix("\n")
+config = json.loads(path.read_text())
+outbound = config["outbounds"][0]
+outbound.update(username=username, password=password)
+version = subprocess.check_output(["sing-box", "version"], text=True).splitlines()[0]
+match = re.search(r"version (\d+)\.(\d+)", version)
+if match and tuple(map(int, match.groups())) < (1, 13):
+    # Older installations use the system keepalive defaults.
+    outbound.pop("tcp_keep_alive", None)
+    outbound.pop("tcp_keep_alive_interval", None)
+config["experimental"]["clash_api"]["secret"] = secrets.token_hex(32)
+path.write_text(json.dumps(config))
+PY_CONFIG
 }
 
 edit_domain() {
@@ -548,31 +581,50 @@ enable_daemon() {
   node="$(/usr/bin/plutil -extract outbounds.0.server raw "${RUNTIME_CONFIG}")"
   /usr/bin/plutil -insert EnvironmentVariables.MINBOT_PROXY_NODE -string "$node" "${LAUNCHD_PLIST_TEMP}"
   /usr/bin/plutil -lint "${LAUNCHD_PLIST_TEMP}" >/dev/null
-  sudo install -d -m 0700 "${DAEMON_DIR}"
-  sudo install -m 0600 -o root -g wheel "${RUNTIME_CONFIG}" "${DAEMON_CONFIG}"
-  sudo install -m 0644 -o root -g wheel "${LAUNCHD_PLIST_TEMP}" "${DAEMON_PLIST}"
-
-  if sudo launchctl print "system/${LAUNCHD_LABEL}" >/dev/null 2>&1; then
-    sudo launchctl bootout "system/${LAUNCHD_LABEL}"
-  fi
-  sudo rm -f -- \
-    "${DAEMON_DIR}/cache.db" \
-    "${DAEMON_DIR}/cache.db-shm" \
-    "${DAEMON_DIR}/cache.db-wal"
-  sudo install -m 0600 -o root -g wheel /dev/null "${DAEMON_LOG}"
-  sudo launchctl enable "system/${LAUNCHD_LABEL}"
-  sudo launchctl bootstrap system "${DAEMON_PLIST}"
-  sudo launchctl kickstart -k "system/${LAUNCHD_LABEL}"
+  daemon_admin _start-service "${RUNTIME_CONFIG}" "${LAUNCHD_PLIST_TEMP}"
   echo "MinBot selective proxy is enabled and running in the background."
   echo "Check it with: ${INSTALL_NAME} status"
 }
 
-disable_daemon() {
-  require_macos
-  if sudo launchctl print "system/${LAUNCHD_LABEL}" >/dev/null 2>&1; then
-    sudo launchctl bootout "system/${LAUNCHD_LABEL}"
+# Prepare credentials as the login user. Elevate only the launchd installation.
+daemon_admin() {
+  if [[ "${MINBOT_GUI_AUTH:-0}" == 1 ]]; then
+    /usr/bin/osascript - "${BASH_SOURCE[0]}" "$@" <<'APPLESCRIPT'
+on run argv
+  set cmd to "/bin/bash"
+  repeat with arg in argv
+    set cmd to cmd & " " & quoted form of (contents of arg)
+  end repeat
+  do shell script cmd with administrator privileges with prompt "Selective Proxy 需要管理员授权以更改网络连接。"
+end run
+APPLESCRIPT
+  else
+    sudo /bin/bash "${BASH_SOURCE[0]}" "$@"
   fi
-  sudo launchctl disable "system/${LAUNCHD_LABEL}"
+}
+
+start_service() {
+  install -d -m 0700 "${DAEMON_DIR}"
+  install -m 0600 -o root -g wheel "$1" "${DAEMON_CONFIG}"
+  install -m 0644 -o root -g wheel "$2" "${DAEMON_PLIST}"
+
+  if launchctl print "system/${LAUNCHD_LABEL}" >/dev/null 2>&1; then
+    launchctl bootout "system/${LAUNCHD_LABEL}"
+  fi
+  rm -f -- \
+    "${DAEMON_DIR}/cache.db" \
+    "${DAEMON_DIR}/cache.db-shm" \
+    "${DAEMON_DIR}/cache.db-wal"
+  install -m 0600 -o root -g wheel /dev/null "${DAEMON_LOG}"
+  launchctl enable "system/${LAUNCHD_LABEL}"
+  launchctl bootstrap system "${DAEMON_PLIST}"
+}
+
+stop_service() {
+  if launchctl print "system/${LAUNCHD_LABEL}" >/dev/null 2>&1; then
+    launchctl bootout "system/${LAUNCHD_LABEL}"
+  fi
+  launchctl disable "system/${LAUNCHD_LABEL}"
   echo "MinBot selective proxy background service is disabled."
 }
 
@@ -858,10 +910,12 @@ case "${1:-install}" in
     run_proxy
     ;;
   enable)
+    if [[ "${MINBOT_GUI_AUTH:-0}" == 1 ]] && ! command -v sing-box >/dev/null; then install_sing_box; fi
     enable_daemon
     ;;
   disable)
-    disable_daemon
+    require_macos
+    daemon_admin _stop-service
     ;;
   status)
     daemon_status "${@:2}"
@@ -875,6 +929,11 @@ case "${1:-install}" in
     ;;
   version)
     echo "${INSTALL_NAME} ${VERSION}"
+    ;;
+  _start-service|_stop-service)
+    [[ "$EUID" == 0 ]] || exit 1
+    export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+    if [[ "$1" == _start-service ]]; then start_service "$2" "$3"; else stop_service; fi
     ;;
   _install-cli-current)
     install_cli install

@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Security
 
 private let resources = Bundle.main.resourceURL!
 struct Endpoint: Decodable { let node: String; let rules: URL }
@@ -24,6 +25,7 @@ struct Feed: Decodable {
     @Published var feedStatus = "读取中"
     @Published var speed = ["—", "—"]
     @Published var actionError = ""
+    @Published var connecting = false
     let endpoint = try! JSONDecoder().decode(Endpoint.self, from: Data(contentsOf: resources.appendingPathComponent("endpoint.json")))
     private var previousTime: TimeInterval?
     @Published var editing = false
@@ -119,9 +121,39 @@ struct Feed: Decodable {
         previousTime = now
     }
 
-    func command(_ name: String) {
-        let url = resources.appendingPathComponent(name + ".command")
-        if !NSWorkspace.shared.open(url) { actionError = "无法打开终端操作窗口" }
+    func command(_ arguments: [String]) {
+        guard !connecting else { return }
+        connecting = true
+        actionError = ""
+        Task {
+            defer { connecting = false }
+            do {
+                try await Task.detached {
+                    let process = Process(), pipe = Pipe()
+                    process.executableURL = resources.appendingPathComponent("minbot-proxy")
+                    process.arguments = arguments
+                    var env = ProcessInfo.processInfo.environment
+                    env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+                    env["MINBOT_GUI_AUTH"] = "1"
+                    process.environment = env
+                    process.standardInput = FileHandle.nullDevice
+                    process.standardOutput = pipe
+                    process.standardError = pipe
+                    try process.run()
+                    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                    process.waitUntilExit()
+                    if process.terminationStatus != 0 {
+                        let detail = String(decoding: data.suffix(1000), as: UTF8.self)
+                        if detail.contains("(-128)") { throw CancellationError() }
+                        throw NSError(domain: "Proxy", code: Int(process.terminationStatus),
+                                      userInfo: [NSLocalizedDescriptionKey: detail])
+                    }
+                }.value
+            } catch is CancellationError {
+                // Closing the authorization sheet leaves the current service alone.
+            } catch { actionError = error.localizedDescription }
+            await sample()
+        }
     }
 }
 
@@ -131,6 +163,8 @@ struct Panel: View {
     @State private var chosenMode = "selective"
     private let accent = Color.indigo
     @State private var managing = false
+    @State private var accountSettings = false
+    @State private var connectAfterSaving: String?
     private var displayedNode: String? {
         monitor.current.pid == nil ? monitor.endpoint.node : monitor.current.node
     }
@@ -143,9 +177,9 @@ struct Panel: View {
                         .resizable().scaledToFit().frame(width: 40, height: 40).accessibilityHidden(true)
                     Text("Selective Proxy").font(.system(size: 22, weight: .semibold))
                     Spacer()
-                    Button { monitor.command("configure") } label: {
+                    Button { connectAfterSaving = nil; accountSettings = true } label: {
                         Label("账号设置", systemImage: "person.crop.circle")
-                    }.buttonStyle(.link)
+                    }.buttonStyle(.link).disabled(monitor.connecting)
                 }.padding(.horizontal, 24).padding(.vertical, 12)
                 Divider()
                 ScrollView {
@@ -170,6 +204,7 @@ struct Panel: View {
                         metric("TUN 下载", monitor.speed[1])
                         metric("网络接口", monitor.current.interface ?? "—")
                     }.padding(.vertical, 8)
+                    Link("打开美国 Google", destination: URL(string: "https://www.google.com/ncr")!)
                     Text("全局模式下，公网 TCP 走代理，局域网直连。公网 UDP 默认直连，对方可见本地网络的出口 IP。").font(.caption).foregroundStyle(.secondary)
                     }
                 }.padding(5)
@@ -192,6 +227,12 @@ struct Panel: View {
             }
             }
         }.frame(minWidth: 560, minHeight: 400)
+        .sheet(isPresented: $accountSettings) {
+            AccountSettings(user: monitor.current.user ?? "") { username in
+                monitor.current.user = username
+                if let mode = connectAfterSaving { monitor.command(["enable", mode]) }
+            }
+        }
         .sheet(isPresented: $managing) { WebsiteManager(monitor: monitor) }
         .task { while !Task.isCancelled { await monitor.sample(); try? await Task.sleep(nanoseconds: 2_000_000_000) } }
         .task { while !Task.isCancelled { await monitor.refreshRules(); try? await Task.sleep(nanoseconds: 30_000_000_000) } }
@@ -228,15 +269,22 @@ struct Panel: View {
     private var connectionActions: some View { HStack(spacing: 6) { actionButtons } }
 
     @ViewBuilder private var actionButtons: some View {
-                if monitor.current.pid == nil || monitor.current.mode != chosenMode {
-                    Button { monitor.command(chosenMode) } label: {
+                if monitor.connecting {
+                    ProgressView().controlSize(.small).accessibilityLabel("正在更改连接")
+                } else if monitor.current.pid == nil || monitor.current.mode != chosenMode {
+                    Button {
+                        if monitor.current.user == nil {
+                            connectAfterSaving = chosenMode
+                            accountSettings = true
+                        } else { monitor.command(["enable", chosenMode]) }
+                    } label: {
                         Label(monitor.current.pid == nil ? "连接代理" : "切换模式",
                               systemImage: monitor.current.pid == nil ? "power" : "arrow.left.arrow.right")
                             .font(.body.weight(.semibold)).padding(.horizontal, 12)
                     }.buttonStyle(.borderedProminent).controlSize(.large).tint(accent)
                 }
-                if monitor.current.pid != nil {
-                    Button { monitor.command("stop") } label: {
+                if monitor.current.pid != nil && !monitor.connecting {
+                    Button { monitor.command(["disable"]) } label: {
                         Label("断开连接", systemImage: "power")
                     }.controlSize(.large)
                 }
@@ -281,6 +329,72 @@ struct Panel: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+private struct AccountSettings: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var user: String
+    @State private var password = ""
+    @State private var error = ""
+    var onSave: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("代理账号").font(.headline)
+            TextField("用户名", text: $user)
+            SecureField("代理密码", text: $password)
+            if !error.isEmpty { Text(error).foregroundStyle(.red) }
+            HStack {
+                Spacer()
+                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("保存") { save() }.keyboardShortcut(.defaultAction)
+                    .disabled(user.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty)
+            }
+        }.padding(20).frame(width: 320).textFieldStyle(.roundedBorder)
+    }
+
+    private func save() {
+        let username = user.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: "ai.minbot.selective-proxy",
+                                    kSecAttrAccount as String: username]
+        let attrs: [String: Any] = [kSecValueData as String: Data(password.utf8),
+                                    kSecAttrLabel as String: "MinBot Selective Proxy"]
+        var status = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
+        if status == errSecItemNotFound {
+            // The CLI reads this same login-keychain item with /usr/bin/security.
+            var reader: SecTrustedApplication?
+            var creator: SecTrustedApplication?
+            var access: SecAccess?
+            status = SecTrustedApplicationCreateFromPath("/usr/bin/security", &reader)
+            if status == errSecSuccess { status = SecTrustedApplicationCreateFromPath(nil, &creator) }
+            if let reader, let creator, status == errSecSuccess {
+                status = SecAccessCreate("MinBot Selective Proxy" as CFString, [reader, creator] as CFArray, &access)
+            }
+            if let access, status == errSecSuccess {
+                var item = query.merging(attrs) { _, value in value }
+                item[kSecAttrAccess as String] = access
+                status = SecItemAdd(item as CFDictionary, nil)
+            }
+        }
+        guard status == errSecSuccess else {
+            error = SecCopyErrorMessageString(status, nil) as String? ?? "钥匙串保存失败"
+            return
+        }
+        do {
+            let fm = FileManager.default
+            let base = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"].map { URL(fileURLWithPath: $0) }
+                ?? fm.homeDirectoryForCurrentUser.appendingPathComponent(".config")
+            let dir = base.appendingPathComponent("minbot-selective-proxy")
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let file = dir.appendingPathComponent("username")
+            try (username + "\n").write(to: file, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            password = ""
+            dismiss()
+            onSave(username)
+        } catch { self.error = error.localizedDescription }
+    }
+}
+
 private struct WebsiteManager: View {
     @ObservedObject var monitor: Monitor
     @Environment(\.dismiss) private var dismiss

@@ -24,28 +24,11 @@ done
 iconutil -c icns "$iconset" -o "$res/Proxy.icns"
 "$res/minbot-proxy" _print-template | /usr/bin/python3 -c 'import json,sys;c=json.load(sys.stdin);print(json.dumps(dict(node=c["outbounds"][0]["server"],rules=c["route"]["rule_set"][0]["url"])))' > "$res/endpoint.json"
 for action in selective global stop configure; do
-  file="$res/$action.command"
-  cat > "$file" <<'CMD'
-#!/bin/bash
-set -eu
-export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
-cd "$(dirname "$0")"
-CMD
-  case "$action" in
-    stop) echo 'exec ./minbot-proxy disable' >> "$file" ;;
-    configure) echo 'exec ./minbot-proxy configure' >> "$file" ;;
-    *) cat >> "$file" <<CMD
-if ! command -v sing-box >/dev/null; then brew install sing-box; fi
-if [[ ! -s "\${XDG_CONFIG_HOME:-\$HOME/.config}/minbot-selective-proxy/username" ]]; then ./minbot-proxy configure; fi
-exec ./minbot-proxy enable $action
-CMD
-    ;;
-  esac
-  chmod 755 "$file"
+  rm -f "$res/$action.command"
 done
 /usr/bin/python3 - "$contents/Info.plist" <<'PY'
 import plistlib,sys
 with open(sys.argv[1],"wb") as f:
-    plistlib.dump(dict(CFBundleIdentifier="ai.minbot.selective-proxy.panel",CFBundleName="Selective Proxy",CFBundleIconFile="Proxy.icns",CFBundleExecutable="SelectiveProxy",CFBundlePackageType="APPL",CFBundleVersion="1",CFBundleShortVersionString="1.0",NSAppTransportSecurity={"NSAllowsArbitraryLoads":True}),f)
+    plistlib.dump(dict(CFBundleIdentifier="ai.minbot.selective-proxy.panel",CFBundleName="Selective Proxy",CFBundleIconFile="Proxy.icns",CFBundleExecutable="SelectiveProxy",CFBundlePackageType="APPL",CFBundleVersion="2",CFBundleShortVersionString="1.1",NSAppTransportSecurity={"NSAllowsArbitraryLoads":True}),f)
 PY
 codesign --force --sign - "$app"

@@ -101,9 +101,16 @@ def test_macos_global_mode_allows_udp_direct_and_proxies_tcp() -> None:
     route = json.loads(result.stdout)["route"]
     routing_rules = [rule for rule in route["rules"] if rule["action"] != "sniff"]
     assert routing_rules == [
-        {"protocol": "dns", "action": "hijack-dns"},
         {"port": 53, "action": "hijack-dns"},
         {"ip_is_private": True, "action": "route", "outbound": "direct"},
+        {"type": "logical", "mode": "and", "rules": [
+            {"network": "udp", "port": 443},
+            {"type": "logical", "mode": "or", "rules": [
+                {"domain_suffix": ["google.com", "google.com.hk", "chatgpt.com", "openai.com"]},
+                {"process_name": ["codex"]},
+                {"process_path_regex": [r"/(ChatGPT|Codex)\.app/Contents/"]},
+            ]},
+        ], "action": "reject"},
         {"network": "udp", "action": "route", "outbound": "direct"},
     ]
     assert route["final"] == "minbot-egress"
@@ -154,15 +161,19 @@ def test_macos_tun_template_preserves_allowlisted_domains_for_http_proxy() -> No
     route_rules = config["route"]["rules"]
     tls_sniff_index = route_rules.index(
         {
-            "network": "tcp",
-            "port": 443,
+            "type": "logical",
+            "mode": "and",
+            "rules": [
+                {"network": "tcp", "port": 443},
+                {"domain_regex": [".+"], "invert": True},
+            ],
             "action": "sniff",
             "sniffer": ["tls"],
             "timeout": "300ms",
         }
     )
     dns_hijack_index = route_rules.index(
-        {"protocol": "dns", "action": "hijack-dns"}
+        {"port": 53, "action": "hijack-dns"}
     )
     udp_direct_index = route_rules.index(
         {"network": "udp", "action": "route", "outbound": "direct"}
@@ -208,11 +219,16 @@ def test_macos_tun_template_preserves_allowlisted_domains_for_http_proxy() -> No
     assert global_quic_reject_index < allowlist_udp_reject_index < udp_direct_index
     assert udp_direct_index < mainland_direct_index < app_attest_direct_index
     assert app_attest_direct_index < codex_proxy_index
-    assert codex_proxy_index < allowlist_proxy_index
+    cli_index = route_rules.index({"network": "tcp", "process_name": ["codex"],
+                                   "action": "route", "outbound": "minbot-egress"})
+    assert codex_proxy_index < cli_index < allowlist_proxy_index
+    assert config["inbounds"][0]["address"] == ["172.19.0.1/30", "fdfe:dcba:9876::1/126"]
 
     outbound = next(
         item for item in config["outbounds"] if item["tag"] == "minbot-egress"
     )
+    assert outbound["tcp_keep_alive"] == "30s"
+    assert outbound["tcp_keep_alive_interval"] == "15s"
     assert outbound["server_port"] == 31528
     assert outbound["tls"] == {
         "enabled": True,
@@ -253,17 +269,19 @@ def test_macos_installer_supports_launchd_background_service() -> None:
         "/Library/Application Support/MinBot Selective Proxy/config.json",
     ]
     bootstrap_index = installer.index(
-        'sudo launchctl bootstrap system "${DAEMON_PLIST}"'
+        'launchctl bootstrap system "${DAEMON_PLIST}"'
     )
     enable_index = installer.index(
-        'sudo launchctl enable "system/${LAUNCHD_LABEL}"'
+        'launchctl enable "system/${LAUNCHD_LABEL}"'
     )
     assert enable_index < bootstrap_index
-    assert 'sudo launchctl kickstart -k "system/${LAUNCHD_LABEL}"' in installer
+    assert 'launchctl kickstart -k' not in installer
+    assert 'with administrator privileges' in installer
+    assert 'daemon_admin _start-service "${RUNTIME_CONFIG}" "${LAUNCHD_PLIST_TEMP}"' in installer
     assert 'sudo install -d -m 0700 "${DAEMON_DIR}"' in installer
     assert '"${DAEMON_DIR}/cache.db-wal"' in installer
-    assert 'sudo install -m 0600 -o root -g wheel /dev/null "${DAEMON_LOG}"' in installer
-    assert 'sudo install -m 0600 -o root -g wheel' in installer
+    assert 'install -m 0600 -o root -g wheel /dev/null "${DAEMON_LOG}"' in installer
+    assert 'install -m 0600 -o root -g wheel' in installer
 
 
 def test_macos_installer_reports_its_version() -> None:
@@ -275,7 +293,7 @@ def test_macos_installer_reports_its_version() -> None:
         text=True,
     )
 
-    assert result.stdout.strip() == "minbot-proxy 1.5.0"
+    assert result.stdout.strip() == "minbot-proxy 1.5.1"
 
 
 def test_tls_certificate_and_key_must_be_configured_together(monkeypatch) -> None:
