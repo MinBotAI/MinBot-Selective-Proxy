@@ -8,7 +8,7 @@ TCP 端口，但始终拒绝私网、回环、链路本地和保留地址。TLS 
 
 - Python 代理服务与 Docker 镜像
 - Chrome 扩展及图形化 allowlist 管理
-- macOS 全 App 的 sing-box 一键安装脚本
+- macOS 图形客户端和 sing-box 命令行安装脚本
 - iPhone / iPad 的 Karing 配置模板
 - 测试、部署、安全与运维文档
 
@@ -16,21 +16,33 @@ TCP 端口，但始终拒绝私网、回环、链路本地和保留地址。TLS 
 
 ## 快速使用
 
-### macOS 全 App
+### macOS 图形客户端
 
-以下命令通过 HTTPS 下载固定版本的安装脚本，安装开源 sing-box，并将密码保存到
-macOS Keychain：
+**已安装 Selective Proxy.app** 的用户可以直接从 Finder 的个人「应用程序」文件夹打开，
+然后按下方步骤连接。
+
+**首次从源码安装**需要 macOS 13 或更高版本、Xcode 命令行工具和 Homebrew。
+缺少命令行工具时，可运行 `xcode-select --install`，等待安装完成。下载并解压
+[Mac 客户端 1.1 源码](https://github.com/MinBotAI/MinBot-Selective-Proxy/archive/95ee93188fcd42e538654943970d19dfc3be7daf.zip)，
+在包含 `README.md` 的仓库根目录运行以下命令。首次连接时，客户端会通过 Homebrew 安装缺少的 sing-box。
 
 ```bash
-curl --fail --silent --show-error --location \
-  --proto '=https' --tlsv1.2 \
-  https://raw.githubusercontent.com/MinBotAI/MinBot-Selective-Proxy/v1.4.1/install-macos.sh \
-  | bash
+bash clients/macos/build.sh
+open "$HOME/Applications/Selective Proxy.app"
 ```
 
-安装完成后，建议启用 macOS 原生 `launchd` 后台服务：
+1. 选择「按需代理」或「全局代理」，点击「连接代理」。按需模式适合 Codex、ChatGPT 和代理网站列表中的域名。全局模式会代理公网 TCP，局域网直连。
+2. 首次连接时，在「代理账号」窗口输入代理服务提供的用户名和密码，点击「保存」。代理密码保存在 macOS 登录钥匙串中。
+3. macOS 弹出系统授权框时，使用这台 Mac 的管理员账号授权。面板显示「按需代理中」或「全局代理中」后，代理会在后台运行，关闭面板也会保持连接。
+
+要停用后台代理，点击「断开连接」。如果 Google 首页跳到香港，可在「连接详情」中点击「打开美国 Google」。
+
+### macOS 命令行客户端
+
+在同一仓库根目录运行以下命令，安装 `minbot-proxy` 并启用后台服务。
 
 ```bash
+bash install-macos.sh install
 minbot-proxy enable
 ```
 
