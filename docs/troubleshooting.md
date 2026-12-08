@@ -109,7 +109,7 @@ tc -s qdisc show
 
 ## Antigravity 提示地区不受支持时，如何核对实际出站
 
-在 Antigravity 发起请求期间，读取本机 sing-box 的活动连接。下面的命令只显示 Antigravity 指定接口的域名、规则、出站和双向字节数。配置中的认证密钥只用于访问本机控制端口。
+在 Antigravity 发起请求期间，读取本机 sing-box 的活动连接。下面的命令显示模型和账号接口的进程、域名、规则、出站和双向字节数。浏览器可能代为打开登录页，需结合发起登录的时间辨认这次连接。配置中的认证密钥只用于访问本机控制端口。
 
 ```bash
 sudo /usr/bin/python3 - <<'PY'
@@ -127,17 +127,25 @@ conn.request("GET", "/connections", headers={"Authorization": "Bearer " + api["s
 response = conn.getresponse()
 if response.status != 200:
     raise SystemExit(f"读取连接失败，HTTP {response.status}")
-targets = {"aicode.googleapis.com", "daily-cloudcode-pa.googleapis.com"}
+targets = {
+    "aicode.googleapis.com", "daily-cloudcode-pa.googleapis.com", "cloudcode-pa.googleapis.com",
+    "accounts.google.com", "oauth2.googleapis.com", "www.googleapis.com",
+    "openidconnect.googleapis.com", "myaccount.google.com",
+}
 for item in json.load(response).get("connections") or []:
     meta = item["metadata"]
     host = meta.get("host") or meta.get("sniffHost")
     process = meta.get("processPath") or meta.get("process") or ""
-    if host in targets and "/Antigravity.app/" in process:
-        print(host, item.get("rule"), item.get("chains"), item.get("upload"), item.get("download"))
+    if host in targets:
+        print(process or "未知进程", host, item.get("rule"), item.get("chains"), item.get("upload"), item.get("download"))
 conn.close()
 PY
 ```
 
 若只有节点地址，说明本次采样没有匹配的活动连接，可在请求期间再采样。出站为 `direct` 表示观察到了直连；出站为 `minbot-egress` 且有双向流量，表示该连接已经通过配置的节点收发数据。
 
-2026-12-08 的 macOS 按需模式实测中，Antigravity 的 `language_server` 对上述两个接口都命中 `minbot-domains`，经 `minbot-egress` 发往 RackNerd 节点，并收到回包。同一时段配置接口仍报告 `Detected location: CN`。该字段记录 Google 返回的地区判定；具体连接的网络路径可用上面的出站记录核对。
+2026-12-08 的 macOS 按需模式实测中，Antigravity 的 `language_server` 对 `aicode.googleapis.com` 和 `daily-cloudcode-pa.googleapis.com` 都命中 `minbot-domains`，经 `minbot-egress` 发往 RackNerd 节点，并收到回包。同一时段配置接口仍报告 `Detected location: CN`。该字段记录 Google 返回的地区判定；具体连接的网络路径可用上面的出站记录核对。
+
+同一出口的未登录对照中，Google Video 回显公网地址 `142.11.254.133`，未登录的 Google 条款页在相同 URL、相同出口下重复返回过 `China` 和 `United States`。三组对照中，无参数条款页两次显示中国、一次显示美国，带 `hl=en` 的页面三次显示美国。Play 显示美国，YouTube 返回 `US`，Google 搜索首页跳转香港站。单个产品的一次响应不足以确定 Antigravity 对该 IP 的地区判定。核对账号时，可用 Antigravity 的同一账号登录 Google 条款页，查看页首的「国家/地区版本」。Google 说明未登录时该字段取决于使用地点，登录后显示账号关联地区。Antigravity 的资格要求也包含账号关联地区。[Google 条款中的地区说明](https://policies.google.com/terms?hl=en#footnote-country-version) · [Antigravity 资格要求](https://antigravity.google/docs/faq/)
+
+登录页面、OAuth 令牌交换和用户资料查询可能分属不同进程或复用已有 HTTPS 连接。复核时分别记录浏览器、Antigravity 和诊断工具的出站；用诊断工具访问同一域名只能验证当时的分流规则。单次快照可能错过短连接。
