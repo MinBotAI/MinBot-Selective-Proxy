@@ -23,7 +23,7 @@ TCP 端口，但始终拒绝私网、回环、链路本地和保留地址。TLS 
 
 **首次从源码安装**需要 macOS 13 或更高版本、Xcode 命令行工具和 Homebrew。
 缺少命令行工具时，可运行 `xcode-select --install`，等待安装完成。下载并解压
-[Mac 客户端 1.2 源码](https://github.com/MinBotAI/MinBot-Selective-Proxy/archive/54eb423700da10c344735b78e7094b7c5d93e176.zip)，
+[Mac 客户端 1.2 源码](https://github.com/MinBotAI/MinBot-Selective-Proxy/archive/bc7ce9318d2aa2eb98292e7ac2dc876b4d5682fe.zip)，
 在包含 `README.md` 的仓库根目录运行以下命令。首次连接时，客户端会通过 Homebrew 安装缺少的 sing-box。
 
 ```bash
