@@ -1,7 +1,7 @@
 # MinBot Selective Proxy
 
 MinBot 的独立认证代理服务。macOS 客户端按 allowlist 选择境外域名，其他流量保持
-直连；Codex/ChatGPT 的 TCP 连接统一走代理。通过认证后，服务端允许任意公网目标和
+直连；Codex、ChatGPT 和 Antigravity 的公网 TCP 连接统一走代理。通过认证后，服务端允许任意公网目标和
 TCP 端口，但始终拒绝私网、回环、链路本地和保留地址。TLS 链路固定服务端公钥。
 
 本仓库包含：
@@ -31,7 +31,7 @@ bash clients/macos/build.sh
 open "$HOME/Applications/Selective Proxy.app"
 ```
 
-1. 选择「按需代理」或「全局代理」，点击「连接代理」。按需模式适合 Codex、ChatGPT 和代理网站列表中的域名。全局模式会代理公网 TCP，局域网直连。
+1. 选择「按需代理」或「全局代理」，点击「连接代理」。按需模式适合 Codex、ChatGPT、Antigravity 和代理网站列表中的域名。全局模式会代理公网 TCP，局域网直连。
 2. 首次连接时，在「代理账号」窗口输入代理服务提供的用户名和密码，点击「保存」。代理密码保存在 macOS 登录钥匙串中。
 3. macOS 弹出系统授权框时，使用这台 Mac 的管理员账号授权。面板显示「按需代理中」或「全局代理中」后，代理会在后台运行，关闭面板也会保持连接。
 

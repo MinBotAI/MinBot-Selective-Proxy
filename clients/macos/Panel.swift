@@ -205,7 +205,7 @@ struct Panel: View {
                         metric("网络接口", monitor.current.interface ?? "—")
                     }.padding(.vertical, 8)
                     Link("打开美国 Google", destination: URL(string: "https://www.google.com/ncr")!)
-                    Text("全局模式下，公网 TCP 走代理，局域网直连。公网 UDP 默认直连，对方可见本地网络的出口 IP。").font(.caption).foregroundStyle(.secondary)
+                    Text("全局模式下，公网 TCP 走代理，局域网直连。公网 UDP/443 会回退到 TCP，其他公网 UDP 直连，对方可见本地网络的出口 IP。").font(.caption).foregroundStyle(.secondary)
                     }
                 }.padding(5)
             }

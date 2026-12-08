@@ -99,18 +99,10 @@ def test_macos_global_mode_allows_udp_direct_and_proxies_tcp() -> None:
         text=True,
     )
     route = json.loads(result.stdout)["route"]
-    routing_rules = [rule for rule in route["rules"] if rule["action"] != "sniff"]
-    assert routing_rules == [
+    assert route["rules"] == [
         {"port": 53, "action": "hijack-dns"},
         {"ip_is_private": True, "action": "route", "outbound": "direct"},
-        {"type": "logical", "mode": "and", "rules": [
-            {"network": "udp", "port": 443},
-            {"type": "logical", "mode": "or", "rules": [
-                {"domain_suffix": ["google.com", "google.com.hk", "chatgpt.com", "openai.com"]},
-                {"process_name": ["codex"]},
-                {"process_path_regex": [r"/(ChatGPT|Codex)\.app/Contents/"]},
-            ]},
-        ], "action": "reject"},
+        {"network": "udp", "port": 443, "action": "reject", "no_drop": True},
         {"network": "udp", "action": "route", "outbound": "direct"},
     ]
     assert route["final"] == "minbot-egress"
@@ -179,11 +171,19 @@ def test_macos_tun_template_preserves_allowlisted_domains_for_http_proxy() -> No
         {"network": "udp", "action": "route", "outbound": "direct"}
     )
     allowlist_udp_reject_index = route_rules.index(
-        {"network": "udp", "rule_set": "minbot-domains", "action": "reject"}
+        {"network": "udp", "rule_set": "minbot-domains", "action": "reject", "no_drop": True}
     )
-    global_quic_reject_index = route_rules.index(
-        {"network": "udp", "port": 443, "action": "reject"}
-    )
+    unknown_quic_index = route_rules.index({
+        "type": "logical", "mode": "and",
+        "rules": [{"network": "udp", "port": 443}, {"domain_regex": [".+"], "invert": True}],
+        "action": "reject", "no_drop": True,
+    })
+    app_path = r"/(ChatGPT|Codex|Antigravity)\.app/Contents/"
+    for matcher in ({"process_path_regex": [app_path]}, {"process_name": ["codex"]}):
+        app_quic_index = route_rules.index({
+            "network": "udp", "port": 443, **matcher, "action": "reject", "no_drop": True,
+        })
+        assert app_quic_index < udp_direct_index
     allowlist_proxy_index = route_rules.index(
         {
             "rule_set": "minbot-domains",
@@ -194,7 +194,7 @@ def test_macos_tun_template_preserves_allowlisted_domains_for_http_proxy() -> No
     codex_proxy_index = route_rules.index(
         {
             "network": "tcp",
-            "process_path_regex": ["/(ChatGPT|Codex)\\.app/Contents/"],
+            "process_path_regex": [app_path],
             "action": "route",
             "outbound": "minbot-egress",
         }
@@ -215,13 +215,14 @@ def test_macos_tun_template_preserves_allowlisted_domains_for_http_proxy() -> No
             "outbound": "direct",
         }
     )
-    assert tls_sniff_index < dns_hijack_index < global_quic_reject_index
-    assert global_quic_reject_index < allowlist_udp_reject_index < udp_direct_index
+    private_index = route_rules.index({"ip_is_private": True, "action": "route", "outbound": "direct"})
+    assert dns_hijack_index < private_index < tls_sniff_index
+    assert tls_sniff_index < allowlist_udp_reject_index < unknown_quic_index < udp_direct_index
     assert udp_direct_index < mainland_direct_index < app_attest_direct_index
     assert app_attest_direct_index < codex_proxy_index
     cli_index = route_rules.index({"network": "tcp", "process_name": ["codex"],
                                    "action": "route", "outbound": "minbot-egress"})
-    assert codex_proxy_index < cli_index < allowlist_proxy_index
+    assert app_attest_direct_index < allowlist_proxy_index < codex_proxy_index < cli_index
     assert config["inbounds"][0]["address"] == ["172.19.0.1/30", "fdfe:dcba:9876::1/126"]
 
     outbound = next(
@@ -263,9 +264,10 @@ def test_macos_installer_supports_launchd_background_service() -> None:
         "/Library/Application Support/MinBot Selective Proxy"
     )
     assert plist["ProgramArguments"] == [
+        "/bin/bash",
+        "/Library/Application Support/MinBot Selective Proxy/launcher.sh",
+        "_run-service",
         "/opt/homebrew/bin/sing-box",
-        "run",
-        "-c",
         "/Library/Application Support/MinBot Selective Proxy/config.json",
     ]
     bootstrap_index = installer.index(
@@ -284,6 +286,20 @@ def test_macos_installer_supports_launchd_background_service() -> None:
     assert 'install -m 0600 -o root -g wheel' in installer
 
 
+def test_macos_scoped_dns_uses_tun_and_releases_with_proxy() -> None:
+    installer = Path(__file__).resolve().parents[1] / "install-macos.sh"
+    script = installer.read_text()
+    dns_commands = script.split("<<'SCOPED_DNS'\n", 1)[1].split("\nSCOPED_DNS", 1)[0]
+    domains = next(line for line in dns_commands.splitlines()
+                   if line.startswith("d.add SupplementalMatchDomains * ")).split()[3:]
+    assert {"openai.com", "chatgpt.com", "googleapis.com", "youtube.com", "googlevideo.com",
+            "ytimg.com", "instagram.com", "cdninstagram.com", "antigravity.google"} <= set(domains)
+    assert all("." in domain and domain != "." for domain in domains)
+    assert "d.add ServerAddresses * 172.19.0.2" in dns_commands
+    assert "d.add SupplementalMatchDomainsNoSearch # 1" in dns_commands
+    assert "add State:/Network/Service/ai.minbot.selective-proxy/DNS temporary" in dns_commands
+
+
 def test_macos_installer_reports_its_version() -> None:
     repository = Path(__file__).resolve().parents[1]
     result = subprocess.run(
@@ -293,7 +309,7 @@ def test_macos_installer_reports_its_version() -> None:
         text=True,
     )
 
-    assert result.stdout.strip() == "minbot-proxy 1.5.1"
+    assert result.stdout.strip() == "minbot-proxy 1.5.2"
 
 
 def test_tls_certificate_and_key_must_be_configured_together(monkeypatch) -> None:

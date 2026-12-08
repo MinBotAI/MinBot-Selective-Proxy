@@ -29,6 +29,6 @@ done
 /usr/bin/python3 - "$contents/Info.plist" <<'PY'
 import plistlib,sys
 with open(sys.argv[1],"wb") as f:
-    plistlib.dump(dict(CFBundleIdentifier="ai.minbot.selective-proxy.panel",CFBundleName="Selective Proxy",CFBundleIconFile="Proxy.icns",CFBundleExecutable="SelectiveProxy",CFBundlePackageType="APPL",CFBundleVersion="2",CFBundleShortVersionString="1.1",NSAppTransportSecurity={"NSAllowsArbitraryLoads":True}),f)
+    plistlib.dump(dict(CFBundleIdentifier="ai.minbot.selective-proxy.panel",CFBundleName="Selective Proxy",CFBundleIconFile="Proxy.icns",CFBundleExecutable="SelectiveProxy",CFBundlePackageType="APPL",CFBundleVersion="3",CFBundleShortVersionString="1.2",NSAppTransportSecurity={"NSAllowsArbitraryLoads":True}),f)
 PY
 codesign --force --sign - "$app"

@@ -15,9 +15,8 @@
 使用 Mac 控制面板时，首次点击「连接代理」会打开代理账号设置。账号密码保存在登录钥匙串。
 连接、切换模式和断开通过 macOS 系统授权框完成。命令行客户端仍可在终端使用。
 
-从中国大陆连接时，客户端接管 IPv4、IPv6 及 53 端口的 DNS 请求，已知域名的 HTTPS 连接直接开始拨号。
-按需模式覆盖 Codex 桌面版和独立的 `codex` 进程。全局模式下，Google 搜索和 Codex 的 QUIC
-会回退到代理支持的 TCP。若 Google 首页跳到香港，可在「连接详情」点击「打开美国 Google」，
+连接期间，macOS 会将 Codex、Google、YouTube、Instagram、Antigravity 及常用 CDN 的系统 DNS 查询交给 TUN。即使 Wi-Fi 下发了局域网 DNS，客户端也能保留这些站点的域名，由代理出口解析。断开连接时，这组临时解析规则自动释放。按需模式也覆盖 Antigravity.app 内的语言服务器。
+若 Google 首页跳到香港，可在「连接详情」点击「打开美国 Google」，
 允许浏览器保存 Google 的地区偏好；搜索结果地区可在 Google 搜索设置中选择美国。
 
 ```bash
@@ -98,27 +97,21 @@ chatgpt.com:443                      12.0 KiB    640.0 KiB      28.4 MiB
 
 默认日志级别为 `warn`，不会再输出每条连接的 INFO 记录。
 
-所有 A/AAAA 查询会由 sing-box FakeIP DNS 保留原始域名；allowlist 域名通过固定服务端
-公钥的 TLS HTTP 代理发送，其他域名仍由 direct 出站使用阿里公共 DNS DoH/443 解析。
-这样不会改变选择性分流，但能避免浏览器或 App 把大陆解析得到的单一真实 IP 固定发送
-给新加坡出口。allowlist UDP/QUIC 会被拒绝以触发 TCP 回退；其他 TCP 与非 DNS UDP
-保持直连，远程 allowlist 每 5 分钟刷新。
+交给 TUN 的 A/AAAA 查询由 FakeIP DNS 保留原始域名。按需模式下，allowlist 域名通过固定服务端公钥的 TLS HTTP 代理发送，出口可按域名解析多个地址；直连出站使用阿里公共 DNS DoH/443 解析。远程 allowlist 每 5 分钟刷新。
 
 对于现代浏览器发出的 HTTPS/SVCB DNS 查询，客户端会统一返回空的成功响应，使其
 立即回退到 A/AAAA；既不会把不支持的查询类型送入 FakeIP，也不会因本地 DNS 对这类
 扩展查询超时而拖慢页面。
 
-所有 UDP/443 会快速拒绝以强制 App 和浏览器回退到 TCP，包含仍持有旧真实 IP 缓存的
-进程；这避免未带域名元数据的 QUIC 流量误走直连并等待超时。
+全局模式下，局域网直连，公网 UDP/443 快速拒绝，促使浏览器通过 TCP 使用代理；其他公网 UDP 直连。按需模式下，代理网站、代理应用和只有 IP 的公网 UDP/443 都会快速拒绝。已知域名的非代理网站仍可直连使用 QUIC。即使一次页面加载触发大量 QUIC 请求，拒绝规则也会继续快速响应。
 
-Codex 与 ChatGPT 桌面进程的所有 TCP 连接会始终交给加密代理，包括 App 在代理启动前
-缓存的真实 IP 和非标准端口。服务端验证账号后允许任意公网目标，不再做域名、SNI 或
+Codex、ChatGPT 与 Antigravity 桌面进程的公网 TCP 连接可以使用加密代理，包括 App 在代理启动前缓存的真实 IP 和非标准端口。服务端验证账号后允许任意公网目标，不再做域名、SNI 或
 端口 allowlist 校验；私网、回环、链路本地和保留地址仍被拒绝。`feishu.cn` 和
 `feishucdn.com` 以及精确的 Apple App Attest 端点会在这条进程规则之前保持大陆直连，
 避免不必要的跨境绕行。
 
-客户端只对 TCP/443 执行 TLS 域名识别，最长等待 300ms，用于在 Codex/ChatGPT 进程
-规则前识别飞书直连流量。非 443 的 Codex 远程连接不再经过协议嗅探，直接进入代理。
+按需模式只对缺少域名的公网 TCP/443 执行 TLS 域名识别，最长等待 300ms，用于在桌面应用进程
+规则前识别飞书直连流量。全局模式的公网 TCP 直接进入代理，跳过客户端 TLS 识别。
 
 ## Chrome
 

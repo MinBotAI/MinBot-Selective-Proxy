@@ -4,7 +4,7 @@
 set -euo pipefail
 
 readonly SCRIPT_REPOSITORY="${MINBOT_PROXY_GIT_URL:-https://github.com/MinBotAI/MinBot-Selective-Proxy.git}"
-readonly VERSION="1.5.1"
+readonly VERSION="1.5.2"
 ROUTING_MODE=selective
 readonly KEYCHAIN_SERVICE="ai.minbot.selective-proxy"
 readonly MANAGEMENT_API_URL="https://minbot-egress.local:31528/api/domains"
@@ -75,9 +75,10 @@ emit_launchd_plist() {
   <string>${LAUNCHD_LABEL}</string>
   <key>ProgramArguments</key>
   <array>
+    <string>/bin/bash</string>
+    <string>${DAEMON_DIR}/launcher.sh</string>
+    <string>_run-service</string>
     <string>${sing_box_path}</string>
-    <string>run</string>
-    <string>-c</string>
     <string>${DAEMON_CONFIG}</string>
   </array>
   <key>EnvironmentVariables</key>
@@ -102,17 +103,13 @@ emit_sing_box_config() {
     emit_selective_config | python3 -c 'import json,sys
 c=json.load(sys.stdin)
 r=c["route"]
-quic_targets = {"type": "logical", "mode": "or", "rules": [
-    {"domain_suffix": ["google.com", "google.com.hk", "chatgpt.com", "openai.com"]},
-    {"process_name": ["codex"]},
-    {"process_path_regex": [r"/(ChatGPT|Codex)\.app/Contents/"]}
-]}
-r["rules"] = [rule for rule in r["rules"] if rule["action"] in ("sniff", "hijack-dns")] + [
+# Global TCP has a single public egress. TLS inspection adds no routing information.
+r["rules"] = [
+    {"port": 53, "action": "hijack-dns"},
     {"ip_is_private": True, "action": "route", "outbound": "direct"},
-    {"type": "logical", "mode": "and", "rules": [
-        {"network": "udp", "port": 443}, quic_targets
-    ], "action": "reject"},
-    {"network": "udp", "action": "route", "outbound": "direct"}]
+    {"network": "udp", "port": 443, "action": "reject", "no_drop": True},
+    {"network": "udp", "action": "route", "outbound": "direct"},
+]
 r.pop("rule_set")
 r["final"]="minbot-egress"
 print(json.dumps(c))'
@@ -205,6 +202,15 @@ emit_selective_config() {
     "default_domain_resolver": "alidns-doh",
     "rules": [
       {
+        "port": 53,
+        "action": "hijack-dns"
+      },
+      {
+        "ip_is_private": true,
+        "action": "route",
+        "outbound": "direct"
+      },
+      {
         "type": "logical",
         "mode": "and",
         "rules": [
@@ -216,18 +222,34 @@ emit_selective_config() {
         "timeout": "300ms"
       },
       {
-        "port": 53,
-        "action": "hijack-dns"
+        "network": "udp",
+        "rule_set": "minbot-domains",
+        "action": "reject",
+        "no_drop": true
       },
       {
         "network": "udp",
         "port": 443,
-        "action": "reject"
+        "process_path_regex": ["/(ChatGPT|Codex|Antigravity)\\.app/Contents/"],
+        "action": "reject",
+        "no_drop": true
       },
       {
         "network": "udp",
-        "rule_set": "minbot-domains",
-        "action": "reject"
+        "port": 443,
+        "process_name": ["codex"],
+        "action": "reject",
+        "no_drop": true
+      },
+      {
+        "type": "logical",
+        "mode": "and",
+        "rules": [
+          {"network": "udp", "port": 443},
+          {"domain_regex": [".+"], "invert": true}
+        ],
+        "action": "reject",
+        "no_drop": true
       },
       {
         "network": "udp",
@@ -247,19 +269,19 @@ emit_selective_config() {
         "outbound": "direct"
       },
       {
+        "rule_set": "minbot-domains",
+        "action": "route",
+        "outbound": "minbot-egress"
+      },
+      {
         "network": "tcp",
-        "process_path_regex": ["/(ChatGPT|Codex)\\.app/Contents/"],
+        "process_path_regex": ["/(ChatGPT|Codex|Antigravity)\\.app/Contents/"],
         "action": "route",
         "outbound": "minbot-egress"
       },
       {
         "network": "tcp",
         "process_name": ["codex"],
-        "action": "route",
-        "outbound": "minbot-egress"
-      },
-      {
-        "rule_set": "minbot-domains",
         "action": "route",
         "outbound": "minbot-egress"
       }
@@ -558,13 +580,27 @@ check_config() {
   echo "Configuration is valid."
 }
 
+# scutil owns a temporary dynamic-store entry. The pipe's write end is inherited
+# by sing-box, so even an unexpected exit releases the supplemental resolver.
+run_with_scoped_dns() {
+  exec 3> >(/usr/sbin/scutil)
+  cat >&3 <<'SCOPED_DNS'
+d.init
+d.add ServerAddresses * 172.19.0.2
+d.add SupplementalMatchDomains * openai.com chatgpt.com oaistatic.com oaistatsig.com oaiusercontent.com google.com google.com.hk google.com.sg googleapis.com gstatic.com googleusercontent.com ggpht.com youtube.com youtu.be youtube-nocookie.com googlevideo.com ytimg.com instagram.com cdninstagram.com fbcdn.net antigravity.google
+d.add SupplementalMatchDomainsNoSearch # 1
+add State:/Network/Service/ai.minbot.selective-proxy/DNS temporary
+SCOPED_DNS
+  exec "$1" run -c "$2"
+}
+
 run_proxy() {
   render_private_config
   trap cleanup_runtime_config EXIT INT TERM
   sudo install -d -m 0700 "${DAEMON_DIR}"
   sudo sing-box check -c "${RUNTIME_CONFIG}"
   echo "MinBot selective proxy is running. Press Ctrl-C to stop."
-  sudo sing-box run -c "${RUNTIME_CONFIG}"
+  sudo /bin/bash "${BASH_SOURCE[0]}" _run-service "$(command -v sing-box)" "${RUNTIME_CONFIG}"
 }
 
 enable_daemon() {
@@ -589,7 +625,9 @@ enable_daemon() {
 # Prepare credentials as the login user. Elevate only the launchd installation.
 daemon_admin() {
   if [[ "${MINBOT_GUI_AUTH:-0}" == 1 ]]; then
-    /usr/bin/osascript - "${BASH_SOURCE[0]}" "$@" <<'APPLESCRIPT'
+    local script_path
+    script_path="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")"
+    /usr/bin/osascript - "${script_path}" "$@" <<'APPLESCRIPT'
 on run argv
   set cmd to "/bin/bash"
   repeat with arg in argv
@@ -605,6 +643,7 @@ APPLESCRIPT
 
 start_service() {
   install -d -m 0700 "${DAEMON_DIR}"
+  install -m 0700 -o root -g wheel "${BASH_SOURCE[0]}" "${DAEMON_DIR}/launcher.sh"
   install -m 0600 -o root -g wheel "$1" "${DAEMON_CONFIG}"
   install -m 0644 -o root -g wheel "$2" "${DAEMON_PLIST}"
 
@@ -929,6 +968,11 @@ case "${1:-install}" in
     ;;
   version)
     echo "${INSTALL_NAME} ${VERSION}"
+    ;;
+  _run-service)
+    [[ "$EUID" == 0 ]] || exit 1
+    export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+    run_with_scoped_dns "$2" "$3"
     ;;
   _start-service|_stop-service)
     [[ "$EUID" == 0 ]] || exit 1
