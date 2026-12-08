@@ -106,3 +106,38 @@ tc -s qdisc show
 ```
 
 当 Linux 允许代理进程使用 BBR 时，可在该服务的环境中设置 `PROXY_CLIENT_TCP_CONGESTION=bbr`，重启服务后用相同文件复测下载。启动日志会显示设置成功的监听端口；若内核或进程权限不支持，服务记录告警并沿用系统设置。移除变量并重启即可还原。此设置作用于 VPS 发往客户端的 TCP 流量，整机路由和其他服务沿用各自配置。若公网 TCP 由前置负载均衡器终止，应在实际终止连接的一端测量。[Linux TCP 套接字选项](https://man7.org/linux/man-pages/man7/tcp.7.html) · [Google BBR 说明](https://github.com/google/bbr/blob/master/Documentation/bbr-quick-start.md)
+
+## Antigravity 提示地区不受支持时，如何核对实际出站
+
+在 Antigravity 发起请求期间，读取本机 sing-box 的活动连接。下面的命令只显示 Antigravity 指定接口的域名、规则、出站和双向字节数。配置中的认证密钥只用于访问本机控制端口。
+
+```bash
+sudo /usr/bin/python3 - <<'PY'
+import http.client
+import json
+from pathlib import Path
+
+config = json.loads(Path("/Library/Application Support/MinBot Selective Proxy/config.json").read_bytes())
+api = config["experimental"]["clash_api"]
+assert api["external_controller"] == "127.0.0.1:19090"
+node = next(o for o in config["outbounds"] if o["tag"] == "minbot-egress")
+print("minbot-egress", node["server"], node["server_port"])
+conn = http.client.HTTPConnection("127.0.0.1", 19090, timeout=3)
+conn.request("GET", "/connections", headers={"Authorization": "Bearer " + api["secret"]})
+response = conn.getresponse()
+if response.status != 200:
+    raise SystemExit(f"读取连接失败，HTTP {response.status}")
+targets = {"aicode.googleapis.com", "daily-cloudcode-pa.googleapis.com"}
+for item in json.load(response).get("connections") or []:
+    meta = item["metadata"]
+    host = meta.get("host") or meta.get("sniffHost")
+    process = meta.get("processPath") or meta.get("process") or ""
+    if host in targets and "/Antigravity.app/" in process:
+        print(host, item.get("rule"), item.get("chains"), item.get("upload"), item.get("download"))
+conn.close()
+PY
+```
+
+若只有节点地址，说明本次采样没有匹配的活动连接，可在请求期间再采样。出站为 `direct` 表示观察到了直连；出站为 `minbot-egress` 且有双向流量，表示该连接已经通过配置的节点收发数据。
+
+2026-12-08 的 macOS 按需模式实测中，Antigravity 的 `language_server` 对上述两个接口都命中 `minbot-domains`，经 `minbot-egress` 发往 RackNerd 节点，并收到回包。同一时段配置接口仍报告 `Detected location: CN`。该字段记录 Google 返回的地区判定；具体连接的网络路径可用上面的出站记录核对。
