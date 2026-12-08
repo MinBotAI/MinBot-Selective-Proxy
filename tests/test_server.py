@@ -305,6 +305,16 @@ def test_macos_scoped_dns_uses_tun_and_releases_with_proxy() -> None:
     assert "add State:/Network/Service/ai.minbot.selective-proxy/DNS temporary" in dns_commands
 
 
+def test_macos_launcher_loads_without_home() -> None:
+    installer = Path(__file__).resolve().parents[1] / "install-macos.sh"
+    result = subprocess.run(
+        ["/bin/bash", str(installer), "_print-launchd-template"],
+        env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"},
+        capture_output=True, check=True,
+    )
+    assert "_run-service" in plistlib.loads(result.stdout)["ProgramArguments"]
+
+
 def test_macos_installer_reports_its_version() -> None:
     repository = Path(__file__).resolve().parents[1]
     result = subprocess.run(
@@ -314,7 +324,7 @@ def test_macos_installer_reports_its_version() -> None:
         text=True,
     )
 
-    assert result.stdout.strip() == "minbot-proxy 1.5.3"
+    assert result.stdout.strip() == "minbot-proxy 1.5.4"
 
 
 def test_tls_certificate_and_key_must_be_configured_together(monkeypatch) -> None:

@@ -4,13 +4,16 @@
 set -euo pipefail
 
 readonly SCRIPT_REPOSITORY="${MINBOT_PROXY_GIT_URL:-https://github.com/MinBotAI/MinBot-Selective-Proxy.git}"
-readonly VERSION="1.5.3"
+readonly VERSION="1.5.4"
 ROUTING_MODE=selective
 readonly KEYCHAIN_SERVICE="ai.minbot.selective-proxy"
 readonly MANAGEMENT_API_URL="https://minbot-egress.local:31528/api/domains"
 readonly MANAGEMENT_API_RESOLVE="minbot-egress.local:31528:142.11.254.133"
 readonly MANAGEMENT_API_PUBLIC_KEY="sha256//2HGoXxSoaE3HNrzMSMQclnrhQHss0+3ZDa9Axhcfdt8="
-readonly CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}/minbot-selective-proxy"
+# A system LaunchDaemon can start without HOME. Bash resolves ~ via the
+# account database in that case, while honoring HOME for interactive users.
+readonly LOGIN_HOME=~
+readonly CONFIG_DIR="${XDG_CONFIG_HOME:-${LOGIN_HOME}/.config}/minbot-selective-proxy"
 readonly USERNAME_FILE="${CONFIG_DIR}/username"
 readonly INSTALL_NAME="minbot-proxy"
 readonly LAUNCHD_LABEL="ai.minbot.selective-proxy"
@@ -666,6 +669,23 @@ start_service() {
   install -m 0600 -o root -g wheel /dev/null "${DAEMON_LOG}"
   launchctl enable "system/${LAUNCHD_LABEL}"
   launchctl bootstrap system "${DAEMON_PLIST}"
+  # bootstrap registers the job even if its executable immediately exits.
+  # Verify that this job owns its listener, including when another VPN is up.
+  local state pid controller attempt
+  controller="$(/usr/bin/plutil -extract experimental.clash_api.external_controller raw "${DAEMON_CONFIG}")"
+  for ((attempt=0; attempt<60; attempt++)); do
+    state="$(launchctl print "system/${LAUNCHD_LABEL}" 2>/dev/null || true)"
+    pid="$(awk '$1 == "pid" && $2 == "=" {print $3; exit}' <<< "$state")"
+    if [[ -n "$pid" ]] && /usr/sbin/lsof -nP -a -p "$pid" -i"TCP@$controller" -sTCP:LISTEN >/dev/null 2>&1; then
+      return 0
+    fi
+    if [[ -z "$pid" ]] && grep -Eq 'last exit code = [1-9][0-9]*' <<< "$state"; then
+      break
+    fi
+    sleep 0.5
+  done
+  echo "后台服务尚未就绪。请运行 minbot-proxy logs 查看启动错误。" >&2
+  return 1
 }
 
 stop_service() {
