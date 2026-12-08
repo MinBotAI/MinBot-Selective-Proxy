@@ -386,6 +386,7 @@ class ProxyConfig:
     dns_cache_seconds: float = 30.0
     dns_workers: int = 32
     listen_backlog: int = _DEFAULT_LISTEN_BACKLOG
+    client_tcp_congestion: str = ""
 
 
 def load_config() -> ProxyConfig:
@@ -420,6 +421,7 @@ def load_config() -> ProxyConfig:
             0.0, float(os.getenv("PROXY_DNS_CACHE_SECONDS", "30"))
         ),
         dns_workers=max(4, int(os.getenv("PROXY_DNS_WORKERS", "32"))),
+        client_tcp_congestion=os.getenv("PROXY_CLIENT_TCP_CONGESTION", "").strip(),
         listen_backlog=max(
             16,
             int(os.getenv("PROXY_LISTEN_BACKLOG", str(_DEFAULT_LISTEN_BACKLOG))),
@@ -1866,6 +1868,24 @@ async def _send_response(
     await writer.drain()
 
 
+def _configure_client_congestion(listener: asyncio.Server, algorithm: str) -> None:
+    """Accepted client sockets inherit this setting from the Linux listener."""
+    if not algorithm:
+        return
+    option = getattr(socket, "TCP_CONGESTION", None)
+    if option is None or not re.fullmatch(r"[a-zA-Z0-9_-]{1,15}", algorithm):
+        _LOGGER.warning("Unsupported TCP congestion setting; using the host default")
+        return
+    for sock in listener.sockets:
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, option, algorithm.encode("ascii"))
+        except OSError as exc:
+            _LOGGER.warning("TCP congestion %s unavailable (%s); using the host default",
+                            algorithm, exc)
+        else:
+            _LOGGER.info("Client TCP congestion on port %d: %s", sock.getsockname()[1], algorithm)
+
+
 async def main() -> None:
     logging.basicConfig(
         level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -1882,43 +1902,36 @@ async def main() -> None:
         ThreadPoolExecutor(max_workers=config.dns_workers, thread_name_prefix="dns")
     )
     _DNS_CACHE.ttl = config.dns_cache_seconds
-    listeners = [await asyncio.start_server(
-        server.handle_client,
-        host="0.0.0.0",
-        port=port,
-        limit=_HEADER_LIMIT,
-        # asyncio defaults to 100; browsers open dozens of tunnels at once and
-        # an overflowing accept queue costs clients a 1 s SYN retransmit.
-        backlog=config.listen_backlog,
-        start_serving=True,
-    )]
+    endpoints = [(port, None)]
     if tls_context is not None:
-        listeners.append(
-            await asyncio.start_server(
+        endpoints.append((tls_port, tls_context))
+    async with contextlib.AsyncExitStack() as stack:
+        listeners = []
+        for listen_port, tls in endpoints:
+            listener = await asyncio.start_server(
                 server.handle_client,
                 host="0.0.0.0",
-                port=tls_port,
-                ssl=tls_context,
-                ssl_handshake_timeout=config.connect_timeout_seconds,
+                port=listen_port,
+                ssl=tls,
+                ssl_handshake_timeout=config.connect_timeout_seconds if tls else None,
                 limit=_HEADER_LIMIT,
                 backlog=config.listen_backlog,
-                start_serving=True,
+                start_serving=False,
             )
-        )
-    _LOGGER.info(
-        "proxy listeners ready plain_port=%d tls_port=%s max_connections=%d "
-        "dns_cache_seconds=%g",
-        port,
-        tls_port if tls_context is not None else "disabled",
-        config.max_connections,
-        config.dns_cache_seconds,
-    )
-    try:
-        await asyncio.gather(*(listener.serve_forever() for listener in listeners))
-    finally:
+            await stack.enter_async_context(listener)
+            _configure_client_congestion(listener, config.client_tcp_congestion)
+            listeners.append(listener)
         for listener in listeners:
-            listener.close()
-        await asyncio.gather(*(listener.wait_closed() for listener in listeners))
+            await listener.start_serving()
+        _LOGGER.info(
+            "proxy listeners ready plain_port=%d tls_port=%s max_connections=%d "
+            "dns_cache_seconds=%g",
+            port,
+            tls_port if tls_context is not None else "disabled",
+            config.max_connections,
+            config.dns_cache_seconds,
+        )
+        await asyncio.gather(*(listener.serve_forever() for listener in listeners))
 
 
 if __name__ == "__main__":

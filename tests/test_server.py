@@ -101,6 +101,8 @@ def test_macos_global_mode_allows_udp_direct_and_proxies_tcp() -> None:
     route = json.loads(result.stdout)["route"]
     assert route["rules"] == [
         {"port": 53, "action": "hijack-dns"},
+        {"network": "tcp", "ip_cidr": ["142.11.254.133/32"], "port": [31456, 31528],
+         "action": "route", "outbound": "direct"},
         {"ip_is_private": True, "action": "route", "outbound": "direct"},
         {"network": "udp", "port": 443, "action": "reject", "no_drop": True},
         {"network": "udp", "action": "route", "outbound": "direct"},
@@ -216,7 +218,10 @@ def test_macos_tun_template_preserves_allowlisted_domains_for_http_proxy() -> No
         }
     )
     private_index = route_rules.index({"ip_is_private": True, "action": "route", "outbound": "direct"})
-    assert dns_hijack_index < private_index < tls_sniff_index
+    endpoint_rule = {"network": "tcp", "ip_cidr": [config["outbounds"][0]["server"] + "/32"],
+                     "port": [31456, config["outbounds"][0]["server_port"]],
+                     "action": "route", "outbound": "direct"}
+    assert dns_hijack_index < route_rules.index(endpoint_rule) < private_index < tls_sniff_index
     assert tls_sniff_index < allowlist_udp_reject_index < unknown_quic_index < udp_direct_index
     assert udp_direct_index < mainland_direct_index < app_attest_direct_index
     assert app_attest_direct_index < codex_proxy_index
@@ -309,7 +314,7 @@ def test_macos_installer_reports_its_version() -> None:
         text=True,
     )
 
-    assert result.stdout.strip() == "minbot-proxy 1.5.2"
+    assert result.stdout.strip() == "minbot-proxy 1.5.3"
 
 
 def test_tls_certificate_and_key_must_be_configured_together(monkeypatch) -> None:

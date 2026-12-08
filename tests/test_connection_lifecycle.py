@@ -631,3 +631,28 @@ def test_performance_settings_have_safe_defaults_and_overrides(monkeypatch):
     monkeypatch.setenv("PROXY_LISTEN_BACKLOG", "4096")
     tuned = server.load_config()
     assert (tuned.dns_cache_seconds, tuned.dns_workers, tuned.listen_backlog) == (0, 64, 4096)
+
+
+@pytest.mark.skipif(not hasattr(socket, "TCP_CONGESTION"), reason="Linux TCP congestion options")
+async def test_client_congestion_inherited_and_unavailable_setting_falls_back(caplog):
+    loop = asyncio.get_running_loop()
+    accepted = loop.create_future()
+
+    async def handle(reader, writer):
+        sock = writer.get_extra_info("socket")
+        accepted.set_result(sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_CONGESTION, 16))
+        writer.close()
+        await writer.wait_closed()
+
+    async with await asyncio.start_server(handle, "127.0.0.1", 0, start_serving=False) as listener:
+        server._configure_client_congestion(listener, "reno")
+        assert "unavailable" not in caplog.text
+        server._configure_client_congestion(listener, "missing_algo")
+        assert "unavailable" in caplog.text
+        await listener.start_serving()
+        _, writer = await asyncio.open_connection(*listener.sockets[0].getsockname())
+        try:
+            assert (await asyncio.wait_for(accepted, 2)).rstrip(b"\x00") == b"reno"
+        finally:
+            writer.close()
+            await writer.wait_closed()

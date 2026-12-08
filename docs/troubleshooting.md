@@ -82,3 +82,27 @@ allowlist 域名仍由 FakeIP 保留域名信息，不会因此改为直连。
 
 安装器只接受 HTTPS。先检查 GitHub 是否可访问；若已发布官方 HTTPS 镜像，核对版本
 和 SHA-256 后使用镜像。不要改用 HTTP 下载并直接执行。
+
+## RackNerd 洛杉矶节点的首字节与下载速度
+
+从国内同一条线路分别测代理端口和目标网站。macOS 开着 TUN 时，下面的命令通过物理网卡直接请求节点，并用客户端固定的公钥验证 TLS。将 `en0` 换成 `scutil --nwi` 显示的实际网卡。三个时间均从请求起点累计，单位为秒。
+
+```bash
+curl --interface 'if!en0' --noproxy '*' --connect-timeout 5 --max-time 10 \
+  --resolve minbot-egress.local:31528:142.11.254.133 \
+  -k --pinnedpubkey 'sha256//2HGoXxSoaE3HNrzMSMQclnrhQHss0+3ZDa9Axhcfdt8=' \
+  -sS -o /dev/null -w 'HTTP=%{http_code} TCP=%{time_connect} TLS=%{time_appconnect} TTFB=%{time_starttransfer}\n' \
+  https://minbot-egress.local:31528/healthz
+```
+
+在代理已启用时，再访问同一网站或下载同一文件，记录状态码、首字节时间、字节数和总时长。对照时固定节点、网络、代理模式和文件大小，在相同时段交替采样。比较候选机房可使用 [RackNerd Looking Glass](https://lg-lax03.racknerd.com/) 的测试 IP、下载文件及双向路由工具；同城机房也可能使用不同运营商路由。[RackNerd 的机房比较说明](https://blog.racknerd.com/what-is-a-looking-glass/)
+
+若握手稳定而持续下载慢，在 VPS 上传输期间查看客户端方向套接字的 RTT、重传与拥塞窗口，同时核对内核允许的拥塞控制算法。Docker 端口映射部署应在代理进程的网络命名空间检查内部监听端口。
+
+```bash
+sysctl net.ipv4.tcp_congestion_control net.ipv4.tcp_allowed_congestion_control
+ss -tin state established '( sport = :31528 or sport = :8443 )'
+tc -s qdisc show
+```
+
+当 Linux 允许代理进程使用 BBR 时，可在该服务的环境中设置 `PROXY_CLIENT_TCP_CONGESTION=bbr`，重启服务后用相同文件复测下载。启动日志会显示设置成功的监听端口；若内核或进程权限不支持，服务记录告警并沿用系统设置。移除变量并重启即可还原。此设置作用于 VPS 发往客户端的 TCP 流量，整机路由和其他服务沿用各自配置。若公网 TCP 由前置负载均衡器终止，应在实际终止连接的一端测量。[Linux TCP 套接字选项](https://man7.org/linux/man-pages/man7/tcp.7.html) · [Google BBR 说明](https://github.com/google/bbr/blob/master/Documentation/bbr-quick-start.md)

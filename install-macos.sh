@@ -4,7 +4,7 @@
 set -euo pipefail
 
 readonly SCRIPT_REPOSITORY="${MINBOT_PROXY_GIT_URL:-https://github.com/MinBotAI/MinBot-Selective-Proxy.git}"
-readonly VERSION="1.5.2"
+readonly VERSION="1.5.3"
 ROUTING_MODE=selective
 readonly KEYCHAIN_SERVICE="ai.minbot.selective-proxy"
 readonly MANAGEMENT_API_URL="https://minbot-egress.local:31528/api/domains"
@@ -105,8 +105,10 @@ c=json.load(sys.stdin)
 r=c["route"]
 # Global TCP has a single public egress. TLS inspection adds no routing information.
 r["rules"] = [
-    {"port": 53, "action": "hijack-dns"},
-    {"ip_is_private": True, "action": "route", "outbound": "direct"},
+    rule for rule in r["rules"]
+    if rule["action"] == "hijack-dns" or rule.get("ip_is_private")
+    or (rule.get("outbound") == "direct" and "ip_cidr" in rule)
+] + [
     {"network": "udp", "port": 443, "action": "reject", "no_drop": True},
     {"network": "udp", "action": "route", "outbound": "direct"},
 ]
@@ -204,6 +206,13 @@ emit_selective_config() {
       {
         "port": 53,
         "action": "hijack-dns"
+      },
+      {
+        "network": "tcp",
+        "ip_cidr": ["142.11.254.133/32"],
+        "port": [31456, 31528],
+        "action": "route",
+        "outbound": "direct"
       },
       {
         "ip_is_private": true,
