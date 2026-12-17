@@ -22,7 +22,7 @@
 ```bash
 curl --fail --silent --show-error --location \
   --proto '=https' --tlsv1.2 \
-  https://raw.githubusercontent.com/MinBotAI/MinBot-Selective-Proxy/a18bb588a0fde6dfd19a960b2724b527a0c94724/install-macos.sh \
+  https://raw.githubusercontent.com/MinBotAI/MinBot-Selective-Proxy/168231a7171adf52dc313727a6281259632f68b4/install-macos.sh \
   | bash
 ```
 
