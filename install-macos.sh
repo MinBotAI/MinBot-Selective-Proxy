@@ -4,7 +4,7 @@
 set -euo pipefail
 
 readonly SCRIPT_REPOSITORY="${MINBOT_PROXY_GIT_URL:-https://github.com/MinBotAI/MinBot-Selective-Proxy.git}"
-readonly VERSION="1.5.4"
+readonly VERSION="1.5.5"
 ROUTING_MODE=selective
 readonly KEYCHAIN_SERVICE="ai.minbot.selective-proxy"
 readonly MANAGEMENT_API_URL="https://minbot-egress.local:31528/api/domains"
@@ -109,10 +109,13 @@ r=c["route"]
 # Global TCP has a single public egress. TLS inspection adds no routing information.
 r["rules"] = [
     rule for rule in r["rules"]
-    if rule["action"] == "hijack-dns" or rule.get("ip_is_private")
+    if rule["action"] == "hijack-dns" or rule.get("port") == 853
+    or rule.get("ip_is_private")
     or (rule.get("outbound") == "direct" and "ip_cidr" in rule)
 ] + [
     {"network": "udp", "port": 443, "action": "reject", "no_drop": True},
+    {"network": "udp", "process_path_regex": [r"/(ChatGPT|Codex|Antigravity)\.app/Contents/"], "action": "reject", "no_drop": True},
+    {"network": "udp", "process_name": ["codex", "antigravity"], "action": "reject", "no_drop": True},
     {"network": "udp", "action": "route", "outbound": "direct"},
 ]
 r.pop("rule_set")
@@ -211,6 +214,11 @@ emit_selective_config() {
         "action": "hijack-dns"
       },
       {
+        "port": 853,
+        "action": "reject",
+        "no_drop": true
+      },
+      {
         "network": "tcp",
         "ip_cidr": ["142.11.254.133/32"],
         "port": [31456, 31528],
@@ -241,15 +249,13 @@ emit_selective_config() {
       },
       {
         "network": "udp",
-        "port": 443,
         "process_path_regex": ["/(ChatGPT|Codex|Antigravity)\\.app/Contents/"],
         "action": "reject",
         "no_drop": true
       },
       {
         "network": "udp",
-        "port": 443,
-        "process_name": ["codex"],
+        "process_name": ["codex", "antigravity"],
         "action": "reject",
         "no_drop": true
       },
@@ -293,7 +299,7 @@ emit_selective_config() {
       },
       {
         "network": "tcp",
-        "process_name": ["codex"],
+        "process_name": ["codex", "antigravity"],
         "action": "route",
         "outbound": "minbot-egress"
       }
@@ -599,7 +605,7 @@ run_with_scoped_dns() {
   cat >&3 <<'SCOPED_DNS'
 d.init
 d.add ServerAddresses * 172.19.0.2
-d.add SupplementalMatchDomains * openai.com chatgpt.com oaistatic.com oaistatsig.com oaiusercontent.com google.com google.com.hk google.com.sg googleapis.com gstatic.com googleusercontent.com ggpht.com youtube.com youtu.be youtube-nocookie.com googlevideo.com ytimg.com instagram.com cdninstagram.com fbcdn.net antigravity.google
+d.add SupplementalMatchDomains * openai.com chatgpt.com oaistatic.com oaistatsig.com oaiusercontent.com google.com google.com.hk google.com.sg googleapis.com gstatic.com googleusercontent.com ggpht.com youtube.com youtu.be youtube-nocookie.com googlevideo.com ytimg.com instagram.com cdninstagram.com fbcdn.net antigravity.google antigravity-unleash.goog ai.google deepmind.google labs.google google.dev ai.dev dns.google pki.goog run.app g.co goo.gl
 d.add SupplementalMatchDomainsNoSearch # 1
 add State:/Network/Service/ai.minbot.selective-proxy/DNS temporary
 SCOPED_DNS

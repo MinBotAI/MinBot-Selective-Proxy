@@ -15,8 +15,8 @@
 使用 Mac 控制面板时，首次点击「连接代理」会打开代理账号设置。账号密码保存在登录钥匙串。
 连接、切换模式和断开通过 macOS 系统授权框完成。命令行客户端仍可在终端使用。
 
-连接期间，macOS 会将 Codex、Google、YouTube、Instagram、Antigravity 及常用 CDN 的系统 DNS 查询交给 TUN。即使 Wi-Fi 下发了局域网 DNS，客户端也能保留这些站点的域名，由代理出口解析。断开连接时，这组临时解析规则自动释放。按需模式也覆盖 Antigravity.app 内的语言服务器。
-若 Google 首页跳到香港，可在「连接详情」点击「打开美国 Google」，
+连接期间，macOS 会将 Codex、Google、YouTube、Instagram、Antigravity 及常用 CDN 的系统 DNS 查询交给 TUN，并阻断 853 端口（DoT/DoQ）使其回退到 TUN DNS；Antigravity、Codex、ChatGPT 的全部公网 UDP 会被拒绝以防泄露本地出口。即使 Wi-Fi 下发了局域网 DNS，客户端也能保留这些站点的域名，由代理出口解析。断开连接时，这组临时解析规则自动释放。按需模式也覆盖 `Antigravity.app` 内的语言服务器和 `antigravity` / `codex` CLI。
+若 Google 底部显示本地地址并标注「来自您的设备」，需在 macOS 定位服务或 Chrome 网站权限中关闭对 `google.com` 的定位授权；若 Google 首页跳到香港，可在「连接详情」点击「打开美国 Google」，
 允许浏览器保存 Google 的地区偏好；搜索结果地区可在 Google 搜索设置中选择美国。
 
 ```bash

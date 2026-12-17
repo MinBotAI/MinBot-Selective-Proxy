@@ -101,10 +101,15 @@ def test_macos_global_mode_allows_udp_direct_and_proxies_tcp() -> None:
     route = json.loads(result.stdout)["route"]
     assert route["rules"] == [
         {"port": 53, "action": "hijack-dns"},
+        {"port": 853, "action": "reject", "no_drop": True},
         {"network": "tcp", "ip_cidr": ["142.11.254.133/32"], "port": [31456, 31528],
          "action": "route", "outbound": "direct"},
         {"ip_is_private": True, "action": "route", "outbound": "direct"},
         {"network": "udp", "port": 443, "action": "reject", "no_drop": True},
+        {"network": "udp", "process_path_regex": [r"/(ChatGPT|Codex|Antigravity)\.app/Contents/"],
+         "action": "reject", "no_drop": True},
+        {"network": "udp", "process_name": ["codex", "antigravity"],
+         "action": "reject", "no_drop": True},
         {"network": "udp", "action": "route", "outbound": "direct"},
     ]
     assert route["final"] == "minbot-egress"
@@ -169,6 +174,9 @@ def test_macos_tun_template_preserves_allowlisted_domains_for_http_proxy() -> No
     dns_hijack_index = route_rules.index(
         {"port": 53, "action": "hijack-dns"}
     )
+    dot_reject_index = route_rules.index(
+        {"port": 853, "action": "reject", "no_drop": True}
+    )
     udp_direct_index = route_rules.index(
         {"network": "udp", "action": "route", "outbound": "direct"}
     )
@@ -181,11 +189,11 @@ def test_macos_tun_template_preserves_allowlisted_domains_for_http_proxy() -> No
         "action": "reject", "no_drop": True,
     })
     app_path = r"/(ChatGPT|Codex|Antigravity)\.app/Contents/"
-    for matcher in ({"process_path_regex": [app_path]}, {"process_name": ["codex"]}):
-        app_quic_index = route_rules.index({
-            "network": "udp", "port": 443, **matcher, "action": "reject", "no_drop": True,
+    for matcher in ({"process_path_regex": [app_path]}, {"process_name": ["codex", "antigravity"]}):
+        app_udp_index = route_rules.index({
+            "network": "udp", **matcher, "action": "reject", "no_drop": True,
         })
-        assert app_quic_index < udp_direct_index
+        assert app_udp_index < udp_direct_index
     allowlist_proxy_index = route_rules.index(
         {
             "rule_set": "minbot-domains",
@@ -221,11 +229,11 @@ def test_macos_tun_template_preserves_allowlisted_domains_for_http_proxy() -> No
     endpoint_rule = {"network": "tcp", "ip_cidr": [config["outbounds"][0]["server"] + "/32"],
                      "port": [31456, config["outbounds"][0]["server_port"]],
                      "action": "route", "outbound": "direct"}
-    assert dns_hijack_index < route_rules.index(endpoint_rule) < private_index < tls_sniff_index
+    assert dns_hijack_index < dot_reject_index < route_rules.index(endpoint_rule) < private_index < tls_sniff_index
     assert tls_sniff_index < allowlist_udp_reject_index < unknown_quic_index < udp_direct_index
     assert udp_direct_index < mainland_direct_index < app_attest_direct_index
     assert app_attest_direct_index < codex_proxy_index
-    cli_index = route_rules.index({"network": "tcp", "process_name": ["codex"],
+    cli_index = route_rules.index({"network": "tcp", "process_name": ["codex", "antigravity"],
                                    "action": "route", "outbound": "minbot-egress"})
     assert app_attest_direct_index < allowlist_proxy_index < codex_proxy_index < cli_index
     assert config["inbounds"][0]["address"] == ["172.19.0.1/30", "fdfe:dcba:9876::1/126"]
@@ -298,7 +306,9 @@ def test_macos_scoped_dns_uses_tun_and_releases_with_proxy() -> None:
     domains = next(line for line in dns_commands.splitlines()
                    if line.startswith("d.add SupplementalMatchDomains * ")).split()[3:]
     assert {"openai.com", "chatgpt.com", "googleapis.com", "youtube.com", "googlevideo.com",
-            "ytimg.com", "instagram.com", "cdninstagram.com", "antigravity.google"} <= set(domains)
+            "ytimg.com", "instagram.com", "cdninstagram.com", "antigravity.google",
+            "antigravity-unleash.goog", "google.dev", "ai.dev", "dns.google", "pki.goog",
+            "run.app"} <= set(domains)
     assert all("." in domain and domain != "." for domain in domains)
     assert "d.add ServerAddresses * 172.19.0.2" in dns_commands
     assert "d.add SupplementalMatchDomainsNoSearch # 1" in dns_commands
@@ -324,7 +334,7 @@ def test_macos_installer_reports_its_version() -> None:
         text=True,
     )
 
-    assert result.stdout.strip() == "minbot-proxy 1.5.4"
+    assert result.stdout.strip() == "minbot-proxy 1.5.5"
 
 
 def test_tls_certificate_and_key_must_be_configured_together(monkeypatch) -> None:
@@ -396,6 +406,12 @@ def test_default_allowlist_covers_blocked_heygen_app_and_api() -> None:
     ("group", "domain"),
     [
         ("ai", "claude.ai"),
+        ("google", "antigravity.google"),
+        ("google", "antigravity-unleash.goog"),
+        ("google", "dns.google"),
+        ("google", "google.dev"),
+        ("google", "pki.goog"),
+        ("google", "run.app"),
         ("google", "youtube.com"),
         ("social_and_messaging", "telegram.org"),
         ("media", "netflix.com"),
@@ -422,7 +438,7 @@ def test_default_allowlist_is_normalized_unique_and_broad() -> None:
         for domain in domains
     )
 
-    assert len(DEFAULT_PROXY_DOMAINS) == 271
+    assert len(DEFAULT_PROXY_DOMAINS) == 283
     assert DEFAULT_PROXY_DOMAINS == normalize_domains(grouped_domains)
 
 

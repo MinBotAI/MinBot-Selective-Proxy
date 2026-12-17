@@ -149,3 +149,5 @@ PY
 同一出口的未登录对照中，Google Video 回显公网地址 `142.11.254.133`，未登录的 Google 条款页在相同 URL、相同出口下重复返回过 `China` 和 `United States`。三组对照中，无参数条款页两次显示中国、一次显示美国，带 `hl=en` 的页面三次显示美国。Play 显示美国，YouTube 返回 `US`，Google 搜索首页跳转香港站。单个产品的一次响应不足以确定 Antigravity 对该 IP 的地区判定。核对账号时，可用 Antigravity 的同一账号登录 Google 条款页，查看页首的「国家/地区版本」。Google 说明未登录时该字段取决于使用地点，登录后显示账号关联地区。Antigravity 的资格要求也包含账号关联地区。[Google 条款中的地区说明](https://policies.google.com/terms?hl=en#footnote-country-version) · [Antigravity 资格要求](https://antigravity.google/docs/faq/)
 
 登录页面、OAuth 令牌交换和用户资料查询可能分属不同进程或复用已有 HTTPS 连接。复核时分别记录浏览器、Antigravity 和诊断工具的出站；用诊断工具访问同一域名只能验证当时的分流规则。单次快照可能错过短连接。
+
+若浏览器访问 Google 时页脚显示本地真实城市并标注「来自您的设备」，说明 macOS 定位服务（Wi-Fi 定位）直接将物理位置上报给了浏览器，与代理出站无关。在 macOS「系统设置 → 隐私与安全性 → 定位服务」中关闭 Chrome（及如存在则关闭 Antigravity）的定位权限，并在 `chrome://settings/content/location` 禁止 `google.com` 读取位置后，再点击 Google 页脚「更新位置信息」或使用无痕窗口复测。
