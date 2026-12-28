@@ -16,7 +16,7 @@ def cli_env(tmp_path):
     fake_bin.mkdir()
     username_file = tmp_path / ".config" / "minbot-selective-proxy" / "username"
     username_file.parent.mkdir(parents=True)
-    username_file.write_text("alice\n")
+    username_file.write_text("LQQ\n")
     commands = {
         "uname": "echo Darwin",
         "security": "printf 'test-only-password\\n'",
@@ -24,7 +24,7 @@ def cli_env(tmp_path):
 config_file="$TEST_CONFIG_FILE"
 printf '%s\\n' "$@" > "$arguments_file"
 cat > "$config_file"
-printf '{"domains":["example.com","xn--bcher-kva.example"]}\\n'
+printf '{"can_manage":true,"domains":["example.com","xn--bcher-kva.example"]}\\n'
 """,
     }
     for name, body in commands.items():
@@ -58,7 +58,7 @@ def test_add_domain_reuses_saved_credentials_over_pinned_tls(cli_env):
     assert "--noproxy\n*" in arguments
     assert '{"domain":"example.com"}' in arguments
     assert "test-only-password" not in arguments
-    assert curl_config == 'user = "alice:test-only-password"\n'
+    assert curl_config == 'user = "LQQ:test-only-password"\n'
 
 
 def test_add_domain_converts_unicode_to_idna(cli_env):
@@ -97,3 +97,19 @@ def test_remove_confirms_absence_and_uses_delete(cli_env):
     args = Path(cli_env["TEST_ARGUMENTS_FILE"]).read_text().splitlines()
     assert args[-3:] == ["--request", "DELETE", "https://minbot-egress.local:31528/api/domains/removed.example"]
     assert remove("example.com").returncode != 0
+
+
+def test_admin_list_uses_pinned_get(cli_env):
+    result = subprocess.run(["bash", str(SCRIPT), "list-domains"], env=cli_env,
+                            capture_output=True, text=True, check=True)
+    assert "example.com" in result.stdout
+    args = Path(cli_env["TEST_ARGUMENTS_FILE"]).read_text().splitlines()
+    assert "--pinnedpubkey" in args and "--data" not in args and "--request" not in args
+
+
+@pytest.mark.parametrize("args", [["list-domains"], ["add-domain", "test.com"], ["remove-domain", "test.com"]])
+def test_guest_cannot_manage_domains(cli_env, args):
+    (Path(cli_env["HOME"]) / ".config/minbot-selective-proxy/username").write_text("guest")
+    result = subprocess.run(["bash", str(SCRIPT), *args], env=cli_env, capture_output=True)
+    assert result.returncode != 0
+    assert not Path(cli_env["TEST_ARGUMENTS_FILE"]).exists()

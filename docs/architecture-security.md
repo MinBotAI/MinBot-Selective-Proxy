@@ -2,7 +2,7 @@
 
 ## 请求路径
 
-1. PAC、Chrome、Karing 或 sing-box 使用 allowlist 决定哪些常见境外服务需要代理；
+1. 公开 PAC 默认直连，匿名 sing-box 规则只包含 IP 段；
    Codex/ChatGPT 桌面进程的 TCP 连接直接进入代理，大陆飞书域名和精确的 Apple App
    Attest 端点优先直连。
 2. 代理请求必须通过 Basic Proxy Authentication，并通过固定公钥的 TLS 入口传输。
@@ -35,7 +35,9 @@ allowlist 现在是客户端分流和 PAC 管理机制，不是服务端授权�
 - `POST /api/domains`
 - `DELETE /api/domains/{domain}`
 
-允许公开读取规则，是为了让系统 PAC 和开源客户端自动更新；写入始终需要认证。
+仅通过认证的 `LQQ` 和 `michelle` 可以读取完整规则或写入。其他有效账号读取 API
+得到空数组和 `can_manage=false`，写入返回 403。未认证的 API 请求返回 401。
+公开导出不含域名，所有规则响应都禁止缓存。历史下载和静态配置不会自动清除。
 
 ## 凭据
 

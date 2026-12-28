@@ -22,13 +22,13 @@ for size in 16 32 128 256 512; do
   done
 done
 iconutil -c icns "$iconset" -o "$res/Proxy.icns"
-"$res/minbot-proxy" _print-template | /usr/bin/python3 -c 'import json,sys;c=json.load(sys.stdin);print(json.dumps(dict(node=c["outbounds"][0]["server"],rules=c["route"]["rule_set"][0]["url"])))' > "$res/endpoint.json"
+"$res/minbot-proxy" _print-template | /usr/bin/python3 -c 'import json,sys;c=json.load(sys.stdin);print(json.dumps(dict(node=c["outbounds"][0]["server"])))' > "$res/endpoint.json"
 for action in selective global stop configure; do
   rm -f "$res/$action.command"
 done
 /usr/bin/python3 - "$contents/Info.plist" <<'PY'
 import plistlib,sys
 with open(sys.argv[1],"wb") as f:
-    plistlib.dump(dict(CFBundleIdentifier="ai.minbot.selective-proxy.panel",CFBundleName="Selective Proxy",CFBundleIconFile="Proxy.icns",CFBundleExecutable="SelectiveProxy",CFBundlePackageType="APPL",CFBundleVersion="4",CFBundleShortVersionString="1.2.1",NSAppTransportSecurity={"NSAllowsArbitraryLoads":True}),f)
+    plistlib.dump(dict(CFBundleIdentifier="ai.minbot.selective-proxy.panel",CFBundleName="Selective Proxy",CFBundleIconFile="Proxy.icns",CFBundleExecutable="SelectiveProxy",CFBundlePackageType="APPL",CFBundleVersion="5",CFBundleShortVersionString="1.3.0"),f)
 PY
 codesign --force --sign - "$app"

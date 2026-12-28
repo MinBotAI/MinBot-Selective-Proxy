@@ -334,7 +334,7 @@ def test_macos_installer_reports_its_version() -> None:
         text=True,
     )
 
-    assert result.stdout.strip() == "minbot-proxy 1.5.5"
+    assert result.stdout.strip() == "minbot-proxy 1.5.6"
 
 
 def test_tls_certificate_and_key_must_be_configured_together(monkeypatch) -> None:
@@ -513,7 +513,7 @@ def test_proxy_basic_auth_uses_proxy_authorization_header() -> None:
     assert not _authorized({"proxy-authorization": "Basic invalid"}, config)
 
 
-def test_additional_proxy_users_can_use_proxy_and_admin_auth() -> None:
+def test_additional_proxy_users_do_not_inherit_admin_auth() -> None:
     config = ProxyConfig(
         username="primary",
         password="primary-secret",
@@ -523,7 +523,7 @@ def test_additional_proxy_users_can_use_proxy_and_admin_auth() -> None:
     encoded = base64.b64encode(b"second:second-secret").decode()
 
     assert _authorized({"proxy-authorization": f"Basic {encoded}"}, config)
-    assert _admin_authorized({"authorization": f"Basic {encoded}"}, config)
+    assert not _admin_authorized({"authorization": f"Basic {encoded}"}, config)
     assert not _admin_authorized({"proxy-authorization": f"Basic {encoded}"}, config)
 
 
@@ -820,7 +820,8 @@ async def test_saturated_proxy_returns_service_unavailable_without_queueing() ->
 @pytest.mark.asyncio
 async def test_allowlist_api_requires_auth_and_updates_pac(tmp_path) -> None:
     config = ProxyConfig(
-        username="proxy",
+        username="michelle",
+        additional_users=(("LQQ", "second"), ("guest", "third"), ("lqq", "fourth")),
         password="secret",
         domains=("youtube.com",),
         domains_state_path=str(tmp_path / "domains.json"),
@@ -828,7 +829,7 @@ async def test_allowlist_api_requires_auth_and_updates_pac(tmp_path) -> None:
     proxy = SelectiveProxyServer(config)
     listener = await asyncio.start_server(proxy.handle_client, "127.0.0.1", 0)
     port = listener.sockets[0].getsockname()[1]
-    encoded = base64.b64encode(b"proxy:secret").decode()
+    encoded = base64.b64encode(b"michelle:secret").decode()
 
     async def request(payload: bytes) -> bytes:
         reader, writer = await asyncio.open_connection("127.0.0.1", port)
@@ -844,6 +845,25 @@ async def test_allowlist_api_requires_auth_and_updates_pac(tmp_path) -> None:
         unauthorized = await request(
             b"GET /api/domains HTTP/1.1\r\nHost: proxy.example\r\n\r\n"
         )
+        for account in (b"guest:third", b"lqq:fourth", None):
+            header = b"Authorization: Basic " + base64.b64encode(account) + b"\r\n" if account else b""
+            for path in (b"/proxy.pac", b"/wpad.dat", b"/domains.list", b"/domains.sing-box.json"):
+                result = await request(b"GET " + path + b" HTTP/1.1\r\nHost: proxy.example:3128\r\n" + header + b"\r\n")
+                assert b"200 OK" in result and b"no-store" in result
+                assert b"youtube.com" not in result
+                if path.endswith(b".json"):
+                    assert json.loads(result.split(b"\r\n\r\n")[1])["rules"] == [{"ip_cidr": list(DEFAULT_PROXY_IP_CIDRS)}]
+            if account:
+                result = await request(b"GET /api/domains HTTP/1.1\r\n" + header + b"\r\n")
+                assert json.loads(result.split(b"\r\n\r\n")[1]) == {"domains": [], "can_manage": False}
+                for verb in (b"POST /api/domains", b"DELETE /api/domains/youtube.com"):
+                    rejected = await request(verb + b" HTTP/1.1\r\n" + header + b"\r\n")
+                    assert b"403 Forbidden" in rejected
+                    assert b"youtube.com" not in rejected
+                assert not (tmp_path / "domains.json").exists()
+        admin = b"Authorization: Basic " + base64.b64encode(b"LQQ:second") + b"\r\n"
+        result = await request(b"GET /api/domains HTTP/1.1\r\n" + admin + b"\r\n")
+        assert json.loads(result.split(b"\r\n\r\n")[1]) == {"domains": ["youtube.com"], "can_manage": True}
         added = await request(
             (
                 "POST /api/domains HTTP/1.1\r\n"
@@ -855,14 +875,14 @@ async def test_allowlist_api_requires_auth_and_updates_pac(tmp_path) -> None:
             + body
         )
         pac = await request(
-            b"GET /proxy.pac HTTP/1.1\r\nHost: proxy.example:3128\r\n\r\n"
+            b"GET /proxy.pac HTTP/1.1\r\nHost: proxy.example:3128\r\n" + admin + b"\r\n"
         )
         domain_set = await request(
-            b"GET /domains.list HTTP/1.1\r\nHost: proxy.example:3128\r\n\r\n"
+            b"GET /domains.list HTTP/1.1\r\nHost: proxy.example:3128\r\n" + admin + b"\r\n"
         )
         sing_box_rule_set = await request(
             b"GET /domains.sing-box.json HTTP/1.1\r\n"
-            b"Host: proxy.example:3128\r\n\r\n"
+            b"Host: proxy.example:3128\r\n" + admin + b"\r\n"
         )
         removed = await request(
             (

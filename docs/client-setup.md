@@ -35,7 +35,7 @@ minbot-proxy status     # 每 2 秒刷新状态面板，按 q 或 Ctrl-C 退出
 minbot-proxy status --once  # 输出一次可读状态
 minbot-proxy status --raw   # 原始 launchd 诊断信息
 minbot-proxy logs       # 最近 100 行告警和错误
-minbot-proxy add-domain example.com  # 使用已登录账号动态增加根域名
+minbot-proxy add-domain example.com  # 仅限 LQQ 和 michelle
 minbot-proxy disable    # 停止并禁用自动启动
 minbot-proxy run        # 仅调试时前台运行；Ctrl-C 停止
 minbot-proxy check      # 检查配置
@@ -46,7 +46,7 @@ minbot-proxy version    # 核对实际执行的已安装版本
 
 `add-domain` 只接受根域名，不要包含协议、端口、路径或通配符。命令复用本地用户名文件与
 macOS Keychain 密码，通过校验固定公钥的 TLS 管理入口提交修改；密码不会写入 shell
-history。成功后客户端通常会在 5 分钟内刷新远程规则，不需要重启本机代理。
+history。公开规则下载不包含共享域名。
 
 `enable` 使用系统级 `launchd`，因为 TUN 网络接口需要 root 权限。命令会请求一次
 管理员密码，将生成后的配置保存到
@@ -97,7 +97,7 @@ chatgpt.com:443                      12.0 KiB    640.0 KiB      28.4 MiB
 
 默认日志级别为 `warn`，不会再输出每条连接的 INFO 记录。
 
-交给 TUN 的 A/AAAA 查询由 FakeIP DNS 保留原始域名。按需模式下，allowlist 域名通过固定服务端公钥的 TLS HTTP 代理发送，出口可按域名解析多个地址；直连出站使用阿里公共 DNS DoH/443 解析。远程 allowlist 每 5 分钟刷新。
+交给 TUN 的 A/AAAA 查询由 FakeIP DNS 保留原始域名。按需模式下，匹配应用或 IP 规则的连接通过固定服务端公钥的 TLS HTTP 代理发送，出口可按域名解析多个地址；直连出站使用阿里公共 DNS DoH/443 解析。远程 IP 规则每 5 分钟刷新。
 
 对于现代浏览器发出的 HTTPS/SVCB DNS 查询，客户端会统一返回空的成功响应，使其
 立即回退到 A/AAAA；既不会把不支持的查询类型送入 FakeIP，也不会因本地 DNS 对这类

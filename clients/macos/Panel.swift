@@ -3,7 +3,7 @@ import AppKit
 import Security
 
 private let resources = Bundle.main.resourceURL!
-struct Endpoint: Decodable { let node: String; let rules: URL }
+struct Endpoint: Decodable { let node: String }
 struct Snapshot: Decodable {
     var status = "读取中"
     var user: String?
@@ -14,11 +14,6 @@ struct Snapshot: Decodable {
     var up: Int64?
     var down: Int64?
 }
-struct Feed: Decodable {
-    struct Rule: Decodable { let domain_suffix: [String]? }
-    let rules: [Rule]
-}
-
 @MainActor final class Monitor: ObservableObject {
     @Published var current = Snapshot()
     @Published var domains = [String]()
@@ -30,33 +25,62 @@ struct Feed: Decodable {
     private var previousTime: TimeInterval?
     @Published var editing = false
     private var revision = 0
-    private var fetching = false
+    @Published private(set) var canManage = false
+    @Published private(set) var accountRevision = 0
+
+    func resetAccount(_ username: String?) {
+        revision += 1
+        canManage = false
+        domains = []
+        actionError = ""
+        current.user = username
+        accountRevision += 1
+    }
+
+    private func requestDomains(_ arguments: [String]) async throws -> [String] {
+        try await Task.detached {
+            let process = Process(), pipe = Pipe()
+            process.executableURL = resources.appendingPathComponent("minbot-proxy")
+            process.arguments = arguments
+            var env = ProcessInfo.processInfo.environment
+            env["MINBOT_DOMAINS_JSON"] = "1"
+            process.environment = env
+            process.standardOutput = pipe
+            process.standardError = pipe
+            try process.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else {
+                let detail = String(decoding: data.prefix(500), as: UTF8.self)
+                throw NSError(domain: "Proxy", code: Int(process.terminationStatus),
+                              userInfo: [NSLocalizedDescriptionKey: detail])
+            }
+            return try JSONDecoder().decode([String].self, from: data).sorted()
+        }.value
+    }
 
     func refreshRules() async {
+        guard !editing, let user = current.user, ["LQQ", "michelle"].contains(user) else { return }
         let started = revision
-        guard !editing, !fetching else { return }
-        fetching = true
-        defer { fetching = false }
         do {
-            var request = URLRequest(url: endpoint.rules, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
-            request.httpMethod = "GET"
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-            let feed = try JSONDecoder().decode(Feed.self, from: data)
+            let result = try await requestDomains(["list-domains"])
             guard started == revision else { return }
-            domains = Set(feed.rules.flatMap { $0.domain_suffix ?? [] }).sorted()
+            domains = result
+            canManage = true
             feedStatus = "更新于 " + Date().formatted(date: .omitted, time: .standard)
-        } catch { guard started == revision else { return }; feedStatus = domains.isEmpty ? "规则读取失败" : "更新失败 · 显示上次结果" }
+        } catch {
+            guard started == revision else { return }
+            canManage = false
+            domains = []
+            actionError = "无法验证网站管理权限"
+        }
     }
 
     func apply(additions: [String], removals: [String]) async -> Bool {
-        guard !editing else { return false }
-        guard current.user != nil else {
-            actionError = "请先点击「账号设置」，保存代理账号和密码。"
-            return false
-        }
+        guard canManage, !editing else { return false }
         editing = true
         revision += 1
+        let started = revision
         actionError = ""
         defer { editing = false }
         let changes = additions.map { ($0, false) } + removals.map { ($0, true) }
@@ -67,26 +91,11 @@ struct Feed: Decodable {
                 if remove && domains.contains(domain) && domains.count <= 1 {
                     throw NSError(domain: "Proxy", code: 1, userInfo: [NSLocalizedDescriptionKey: "列表至少保留一个网站"])
                 }
-                domains = try await Task.detached {
-                    let process = Process(), pipe = Pipe()
-                    process.executableURL = resources.appendingPathComponent("minbot-proxy")
-                    process.arguments = [remove ? "remove-domain" : "add-domain", domain]
-                    var env = ProcessInfo.processInfo.environment
-                    env["MINBOT_DOMAINS_JSON"] = "1"
-                    process.environment = env
-                    process.standardOutput = pipe
-                    process.standardError = pipe
-                    try process.run()
-                    let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                    process.waitUntilExit()
-                    guard process.terminationStatus == 0 else {
-                        let detail = String(decoding: data.prefix(500), as: UTF8.self)
-                        throw NSError(domain: "Proxy", code: Int(process.terminationStatus),
-                                      userInfo: [NSLocalizedDescriptionKey: detail])
-                    }
-                    return try JSONDecoder().decode([String].self, from: data).sorted()
-                }.value
+                let result = try await requestDomains([remove ? "remove-domain" : "add-domain", domain])
+                guard started == revision else { return false }
+                domains = result
             } catch {
+                guard started == revision else { return false }
                 actionError = "已确认 " + String(index) + " 项，停在 " + domain + "：" + error.localizedDescription
                 feedStatus = "更新中断"
                 return false
@@ -97,6 +106,7 @@ struct Feed: Decodable {
     }
 
     func sample() async {
+        let account = accountRevision
         let value: Snapshot? = await Task.detached {
             let task = Process(), pipe = Pipe()
             task.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
@@ -117,6 +127,8 @@ struct Feed: Decodable {
            a >= b, c >= d, now > before {
             speed = [a-b,c-d].map { ByteCountFormatter.string(fromByteCount: Int64(Double($0)/(now-before)), countStyle: .file) + "/s" }
         }
+        guard account == accountRevision else { return }
+        if next.user != current.user { resetAccount(next.user) }
         current = next
         previousTime = now
     }
@@ -212,8 +224,8 @@ struct Panel: View {
                     }.padding(.horizontal, 24).padding(.vertical, 18)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
+            if monitor.canManage {
                 Divider()
-            Group {
                 HStack(spacing: 12) {
                     Image(systemName: "globe").font(.title2).foregroundStyle(accent)
                     VStack(alignment: .leading, spacing: 3) {
@@ -229,13 +241,16 @@ struct Panel: View {
         }.frame(minWidth: 560, minHeight: 400)
         .sheet(isPresented: $accountSettings) {
             AccountSettings(user: monitor.current.user ?? "") { username in
-                monitor.current.user = username
+                monitor.resetAccount(username)
                 if let mode = connectAfterSaving { monitor.command(["enable", mode]) }
             }
         }
-        .sheet(isPresented: $managing) { WebsiteManager(monitor: monitor) }
+        .sheet(isPresented: $managing) {
+            if monitor.canManage { WebsiteManager(monitor: monitor) }
+        }
+        .onChange(of: monitor.canManage) { if !$0 { managing = false } }
         .task { while !Task.isCancelled { await monitor.sample(); try? await Task.sleep(nanoseconds: 2_000_000_000) } }
-        .task { while !Task.isCancelled { await monitor.refreshRules(); try? await Task.sleep(nanoseconds: 30_000_000_000) } }
+        .task(id: monitor.accountRevision) { while !Task.isCancelled { await monitor.refreshRules(); try? await Task.sleep(nanoseconds: 30_000_000_000) } }
     }
     private var nodeCard: some View {
         HStack(spacing: 14) {
@@ -294,7 +309,7 @@ struct Panel: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("代理模式").font(.headline)
             HStack(spacing: 10) {
-                modeCard("selective", "按需代理", "指定网站和应用", "point.3.connected.trianglepath.dotted")
+                modeCard("selective", "按需代理", "指定应用和 IP", "point.3.connected.trianglepath.dotted")
                 modeCard("global", "全局代理", "公网 TCP 走代理", "globe")
             }
         }.onChange(of: monitor.current.mode) { mode in

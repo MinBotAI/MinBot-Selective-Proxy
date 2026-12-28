@@ -725,10 +725,27 @@ class SelectiveProxyServer:
         if method == "GET" and path == "/healthz":
             await _send_response(writer, 200, "OK", b'{"status":"ok"}\n', "application/json")
             return
-        if method == "GET" and path in {"/proxy.pac", "/wpad.dat"}:
+        # Older clients use these unauthenticated exports for both display and routing.
+        if method == "GET" and path in {"/proxy.pac", "/wpad.dat", "/domains.list", "/domains.sing-box.json"}:
+            domains = self.allowlist.domains if _admin_authorized(headers, self.config) else ()
+            await self._serve_rules(path, headers, writer, domains)
+            return
+        if method == "GET" and path == "/robots.txt":
+            await _send_response(writer, 200, "OK", b"User-agent: *\nDisallow: /\n", "text/plain")
+            return
+        if path == "/api/domains" or path.startswith("/api/domains/"):
+            await self._serve_domain_api(method, path, headers, reader, writer)
+            return
+        await _send_error(writer, 404, "Not Found")
+
+    async def _serve_rules(
+        self, path: str, headers: dict[str, str], writer: asyncio.StreamWriter,
+        domains: tuple[str, ...],
+    ) -> None:
+        if path in {"/proxy.pac", "/wpad.dat"}:
             authority = headers.get("host", "").strip()
             try:
-                pac = build_pac(authority, self.allowlist.domains).encode("utf-8")
+                pac = build_pac(authority, domains).encode("utf-8")
             except ValueError:
                 await _send_error(writer, 400, "Bad Request")
                 return
@@ -738,12 +755,12 @@ class SelectiveProxyServer:
                 "OK",
                 pac,
                 "application/x-ns-proxy-autoconfig",
-                extra_headers={"Cache-Control": "public, max-age=300"},
+                extra_headers={"Cache-Control": "no-store"},
             )
             return
-        if method == "GET" and path == "/domains.list":
+        if path == "/domains.list":
             domain_set = "".join(
-                f".{domain}\n" for domain in self.allowlist.domains
+                f".{domain}\n" for domain in domains
             ).encode("utf-8")
             await _send_response(
                 writer,
@@ -751,15 +768,15 @@ class SelectiveProxyServer:
                 "OK",
                 domain_set,
                 "text/plain",
-                extra_headers={"Cache-Control": "public, max-age=60"},
+                extra_headers={"Cache-Control": "no-store"},
             )
             return
-        if method == "GET" and path == "/domains.sing-box.json":
+        if path == "/domains.sing-box.json":
             rule_set = json.dumps(
                 {
                     "version": 3,
                     "rules": [
-                        {"domain_suffix": list(self.allowlist.domains)},
+                        *([{"domain_suffix": list(domains)}] if domains else []),
                         {"ip_cidr": list(DEFAULT_PROXY_IP_CIDRS)},
                     ],
                 },
@@ -772,17 +789,9 @@ class SelectiveProxyServer:
                 "OK",
                 rule_set,
                 "application/json",
-                extra_headers={"Cache-Control": "public, max-age=60"},
+                extra_headers={"Cache-Control": "no-store"},
             )
             return
-        if method == "GET" and path == "/robots.txt":
-            await _send_response(writer, 200, "OK", b"User-agent: *\nDisallow: /\n", "text/plain")
-            return
-        if path == "/api/domains" or path.startswith("/api/domains/"):
-            await self._serve_domain_api(method, path, headers, reader, writer)
-            return
-        await _send_error(writer, 404, "Not Found")
-
     async def _serve_domain_api(
         self,
         method: str,
@@ -807,7 +816,8 @@ class SelectiveProxyServer:
                 extra_headers=cors_headers,
             )
             return
-        if not _admin_authorized(headers, self.config):
+        username = _basic_user(headers.get("authorization", ""), self.config)
+        if username is None:
             await _send_response(
                 writer,
                 401,
@@ -816,6 +826,15 @@ class SelectiveProxyServer:
                 "application/json",
                 extra_headers=cors_headers,
             )
+            return
+        if username not in DOMAIN_ADMINS:
+            if method == "GET" and path == "/api/domains":
+                await self._send_domains(writer, cors_headers, can_manage=False)
+            else:
+                await _send_response(
+                    writer, 403, "Forbidden", b'{"error":"forbidden"}\n',
+                    "application/json", extra_headers=cors_headers,
+                )
             return
         try:
             if method == "GET" and path == "/api/domains":
@@ -864,9 +883,10 @@ class SelectiveProxyServer:
         self,
         writer: asyncio.StreamWriter,
         extra_headers: dict[str, str],
+        *, can_manage: bool = True,
     ) -> None:
         body = json.dumps(
-            {"domains": self.allowlist.domains},
+            {"domains": self.allowlist.domains if can_manage else (), "can_manage": can_manage},
             ensure_ascii=True,
             separators=(",", ":"),
         ).encode("utf-8") + b"\n"
@@ -1047,28 +1067,30 @@ def _parse_request_line(line: str) -> tuple[str, str, str]:
     return method, target, version
 
 
+DOMAIN_ADMINS = frozenset({"LQQ", "michelle"})
+
+
 def _authorized(headers: dict[str, str], config: ProxyConfig) -> bool:
-    return _basic_authorized(headers.get("proxy-authorization", ""), config)
+    return _basic_user(headers.get("proxy-authorization", ""), config) is not None
 
 
 def _admin_authorized(headers: dict[str, str], config: ProxyConfig) -> bool:
-    return _basic_authorized(headers.get("authorization", ""), config)
+    return _basic_user(headers.get("authorization", ""), config) in DOMAIN_ADMINS
 
 
-def _basic_authorized(value: str, config: ProxyConfig) -> bool:
+def _basic_user(value: str, config: ProxyConfig) -> str | None:
     scheme, separator, encoded = value.partition(" ")
     if not separator or scheme.casefold() != "basic":
-        return False
+        return None
     try:
-        supplied = base64.b64decode(encoded, validate=True).decode("utf-8")
-    except (ValueError, UnicodeDecodeError):
-        return False
-    credentials = ((config.username, config.password), *config.additional_users)
-    authorized = False
-    for username, password in credentials:
-        expected = f"{username}:{password}"
-        authorized = hmac.compare_digest(supplied, expected) or authorized
-    return authorized
+        supplied = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        return None
+    matched = None
+    for username, password in ((config.username, config.password), *config.additional_users):
+        if hmac.compare_digest(supplied, f"{username}:{password}".encode()):
+            matched = username
+    return matched
 
 
 async def _read_json_body(

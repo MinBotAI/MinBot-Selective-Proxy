@@ -4,7 +4,7 @@
 set -euo pipefail
 
 readonly SCRIPT_REPOSITORY="${MINBOT_PROXY_GIT_URL:-https://github.com/MinBotAI/MinBot-Selective-Proxy.git}"
-readonly VERSION="1.5.5"
+readonly VERSION="1.5.6"
 ROUTING_MODE=selective
 readonly KEYCHAIN_SERVICE="ai.minbot.selective-proxy"
 readonly MANAGEMENT_API_URL="https://minbot-egress.local:31528/api/domains"
@@ -29,7 +29,8 @@ usage() {
 Usage:
   minbot-proxy install     Install or update the CLI, sing-box, and credentials
   minbot-proxy configure   Change the proxy username or Keychain password
-  minbot-proxy add-domain <domain>  Add a root domain using saved credentials
+  minbot-proxy list-domains  List shared domains (admin only)
+  minbot-proxy add-domain <domain>  Add a root domain (admin only)
   minbot-proxy remove-domain <domain>  Remove a shared allowlist rule
   minbot-proxy check       Validate the generated sing-box configuration
   minbot-proxy run         Run the all-app TUN proxy in the foreground
@@ -505,19 +506,20 @@ def curl_config_quote(value):
 
 
 raw_domain, username_path, keychain_service, api_url, api_resolve, operation, public_key = sys.argv[1:]
-domain = raw_domain.strip().casefold().rstrip(".").removeprefix("*.")
-try:
-    domain = domain.encode("idna").decode("ascii")
-except UnicodeError:
-    fail("Invalid domain. Enter a root domain such as example.com.", 2)
-labels = domain.split(".")
-label_pattern = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
-if (
-    not domain
-    or len(domain) > 253
-    or any(not label_pattern.fullmatch(label) for label in labels)
-):
-    fail("Invalid domain. Enter a root domain such as example.com.", 2)
+if operation != "list":
+    domain = raw_domain.strip().casefold().rstrip(".").removeprefix("*.")
+    try:
+        domain = domain.encode("idna").decode("ascii")
+    except UnicodeError:
+        fail("Invalid domain. Enter a root domain such as example.com.", 2)
+    labels = domain.split(".")
+    label_pattern = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+    if (
+        not domain
+        or len(domain) > 253
+        or any(not label_pattern.fullmatch(label) for label in labels)
+    ):
+        fail("Invalid domain. Enter a root domain such as example.com.", 2)
 
 try:
     username = open(username_path, encoding="utf-8").read().strip()
@@ -525,6 +527,9 @@ except OSError as exc:
     fail(f"Unable to read the saved proxy username: {exc}")
 if not username:
     fail("Credentials are not configured. Run: minbot-proxy configure")
+
+if username not in ("LQQ", "michelle"):
+    fail("Domain management requires an administrator account.")
 
 security = shutil.which("security")
 curl = shutil.which("curl")
@@ -539,7 +544,7 @@ if credentials.returncode:
     fail("Unable to read the proxy password from Keychain. Run: minbot-proxy configure")
 password = credentials.stdout.rstrip("\n")
 curl_config = f'user = "{curl_config_quote(username)}:{curl_config_quote(password)}"\n'
-method_args = (["--data", json.dumps({"domain": domain}, separators=(",", ":")), api_url]
+method_args = ([api_url] if operation == "list" else ["--data", json.dumps({"domain": domain}, separators=(",", ":")), api_url]
                if operation == "add" else ["--request", "DELETE", api_url + "/" + domain])
 request = subprocess.run(
     [
@@ -581,13 +586,15 @@ try:
     domains = response["domains"]
 except (json.JSONDecodeError, KeyError, TypeError):
     fail("The proxy returned an invalid allowlist response.")
-if not isinstance(domains, list) or ((domain in domains) != (operation == "add")):
+if response.get("can_manage") is not True or not isinstance(domains, list):
+    fail("Domain management is unavailable for this account.")
+if operation != "list" and ((domain in domains) != (operation == "add")):
     fail("The proxy did not confirm the requested change.")
-if os.environ.get("MINBOT_DOMAINS_JSON") == "1":
+if operation == "list" or os.environ.get("MINBOT_DOMAINS_JSON") == "1":
     print(json.dumps(domains))
     raise SystemExit(0)
 print(f"Allowlist updated: {domain} ({len(domains)} domains)")
-print("Clients will refresh the remote rules within about 5 minutes.")
+
 PY_ADD_DOMAIN
 }
 
@@ -973,6 +980,9 @@ case "${1:-install}" in
   configure)
     require_macos
     configure_credentials
+    ;;
+  list-domains)
+    edit_domain list ""
     ;;
   add-domain|remove-domain)
     edit_domain "${1%-domain}" "${@:2}"

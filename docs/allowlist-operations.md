@@ -2,7 +2,7 @@
 
 ## 日常操作
 
-优先使用 Chrome 扩展：登录后会显示当前完整域名列表，可新增或移除根域名。输入
+使用 Mac 1.3.0 登录 `LQQ` 或 `michelle` 后可查看完整域名列表，可新增或移除根域名。输入
 `example.com` 即可，不要输入 `https://`、端口、路径或通配符。
 
 已在 macOS CLI 登录时，也可以直接动态增加根域名：
@@ -12,8 +12,7 @@ minbot-proxy add-domain example.com
 ```
 
 命令复用本地用户名文件和 Keychain 密码，通过固定公钥校验的 TLS 入口调用管理 API。
-密码不会写入 shell history；成功后 PAC、Karing 与 sing-box 使用同一份运行时状态，
-客户端通常会在 5 分钟内刷新规则。
+密码不会写入 shell history。公开下载不含任何共享域名。
 
 规则入口：
 
@@ -21,7 +20,7 @@ minbot-proxy add-domain example.com
 - 文本规则：`/domains.list`
 - sing-box source ruleset：`/domains.sing-box.json`
 
-三个入口与管理 API 使用同一份运行时状态。
+三个入口只向通过认证的管理员返回域名。匿名 PAC 全部直连，匿名 sing-box 只保留 IP 规则。
 
 ## 默认覆盖范围
 
@@ -61,25 +60,15 @@ Apple App Attest 端点改由进程规则覆盖，不再扩大普通 App 的 all
 
 ## API
 
-以下示例不会把密码写入命令；`curl` 会交互提示密码：
+请通过固定公钥的 TLS 入口管理域名。Mac CLI 对应命令如下。
 
 ```bash
-export PROXY_ENDPOINT='http://142.11.254.133:31456'
-export PROXY_USERNAME='<assigned-username>'
-
-curl --user "${PROXY_USERNAME}" "${PROXY_ENDPOINT}/api/domains"
-
-curl --user "${PROXY_USERNAME}" \
-  --header 'Content-Type: application/json' \
-  --data '{"domain":"example.com"}' \
-  "${PROXY_ENDPOINT}/api/domains"
-
-curl --user "${PROXY_USERNAME}" \
-  --request DELETE \
-  "${PROXY_ENDPOINT}/api/domains/example.com"
+minbot-proxy list-domains
+minbot-proxy add-domain example.com
+minbot-proxy remove-domain example.com
 ```
 
-不要把带密码的 `--user username:password` 命令保存到 shell history。
+普通账号不能修改列表。不要通过明文 HTTP 提交管理员密码。
 
 ## 持久化
 
