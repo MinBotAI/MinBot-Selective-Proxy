@@ -19,7 +19,7 @@ echo '["admin.example"]'
 """)
     cli.chmod(0o755)
     test = tmp_path / "Permissions.swift"
-    test.write_text(monitor + """
+    test.write_text(monitor + source.with_name("snapshot.swift").read_text() + """
 @main struct Check {
     @MainActor static func main() async throws {
         let model = Monitor()

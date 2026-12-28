@@ -4,7 +4,7 @@
 set -euo pipefail
 
 readonly SCRIPT_REPOSITORY="${MINBOT_PROXY_GIT_URL:-https://github.com/MinBotAI/MinBot-Selective-Proxy.git}"
-readonly VERSION="1.5.6"
+readonly VERSION="1.5.7"
 ROUTING_MODE=selective
 readonly KEYCHAIN_SERVICE="ai.minbot.selective-proxy"
 readonly MANAGEMENT_API_URL="https://minbot-egress.local:31528/api/domains"
@@ -21,6 +21,10 @@ readonly DAEMON_DIR="/Library/Application Support/MinBot Selective Proxy"
 readonly DAEMON_CONFIG="${DAEMON_DIR}/config.json"
 readonly DAEMON_PLIST="/Library/LaunchDaemons/${LAUNCHD_LABEL}.plist"
 readonly DAEMON_LOG="/var/log/minbot-selective-proxy.log"
+# The GUI has native helpers and prebuilt templates. The standalone CLI stays independent.
+readonly RESOURCE_DIR="${BASH_SOURCE[0]%/*}"
+readonly GUI_RUNTIME="${RESOURCE_DIR}/../MacOS/ProxyRuntime"
+readonly BUNDLED_CORE="${RESOURCE_DIR}/../MacOS/sing-box"
 RUNTIME_CONFIG=""
 LAUNCHD_PLIST_TEMP=""
 
@@ -428,7 +432,12 @@ render_private_config() {
   fi
 
   RUNTIME_CONFIG="$(mktemp "${TMPDIR:-/tmp}/minbot-sing-box.XXXXXX")"
-  trap cleanup_runtime_config EXIT
+  if [[ -z "${SWITCH_SETUP:-}" ]]; then trap cleanup_runtime_config EXIT; fi
+  if [[ "${MINBOT_GUI_AUTH:-0}" == 1 && -x "$GUI_RUNTIME" ]]; then
+    cat "${RESOURCE_DIR}/${ROUTING_MODE}.json" > "${RUNTIME_CONFIG}"
+    "$GUI_RUNTIME" render "$RUNTIME_CONFIG" "$USERNAME_FILE" "$KEYCHAIN_SERVICE"
+    return
+  fi
   emit_sing_box_config > "${RUNTIME_CONFIG}"
   /usr/bin/python3 - "${RUNTIME_CONFIG}" "${USERNAME_FILE}" "${KEYCHAIN_SERVICE}" <<'PY_CONFIG'
 import json
@@ -468,6 +477,22 @@ edit_domain() {
   if [[ ! -s "${USERNAME_FILE}" ]]; then
     echo "Credentials are not configured. Run: ${INSTALL_NAME} configure" >&2
     return 1
+  fi
+  if [[ "${MINBOT_GUI_AUTH:-0}" == 1 && -x "$GUI_RUNTIME" ]]; then
+    local username password auth response
+    username="$(cat "$USERNAME_FILE")"
+    case "$username" in LQQ|michelle) ;; *) return 1 ;; esac
+    if [[ "$operation" == list ]]; then
+      password="$(/usr/bin/security find-generic-password -a "$username" -s "$KEYCHAIN_SERVICE" -w)" || return 1
+      auth="$(printf '%s:%s' "$username" "$password" | /usr/bin/base64 | /usr/bin/tr -d '\r\n')"
+      response="$(printf 'header = "Authorization: Basic %s"\n' "$auth" | /usr/bin/curl -q --config - --silent --fail --proto '=https' --connect-timeout 8 --max-time 15 --noproxy '*' --resolve "$MANAGEMENT_API_RESOLVE" --insecure --pinnedpubkey "$MANAGEMENT_API_PUBLIC_KEY" "$MANAGEMENT_API_URL")" || return 1
+      [[ "$(printf '%s' "$response" | /usr/bin/plutil -extract can_manage raw -)" == true ]] || return 1
+      printf '%s' "$response" | /usr/bin/plutil -extract domains json -o - -
+      return
+    fi
+    "$GUI_RUNTIME" edit "$1" "$USERNAME_FILE" "$KEYCHAIN_SERVICE" "$MANAGEMENT_API_RESOLVE" \
+      "$operation" "$MANAGEMENT_API_PUBLIC_KEY" "$MANAGEMENT_API_URL"
+    return
   fi
   if ! command -v python3 >/dev/null 2>&1; then
     echo "Adding a domain requires Python 3. Install with: brew install python" >&2
@@ -637,12 +662,19 @@ enable_daemon() {
   sing_box_path="$(command -v sing-box)"
   sing-box check -c "${RUNTIME_CONFIG}"
   LAUNCHD_PLIST_TEMP="$(mktemp "${TMPDIR:-/tmp}/minbot-launchd.XXXXXX")"
+  if [[ "$sing_box_path" == "$BUNDLED_CORE" ]]; then
+    sing_box_path="${DAEMON_DIR}/sing-box"
+  fi
   emit_launchd_plist "${sing_box_path}" > "${LAUNCHD_PLIST_TEMP}"
   local node
   node="$(/usr/bin/plutil -extract outbounds.0.server raw "${RUNTIME_CONFIG}")"
   /usr/bin/plutil -insert EnvironmentVariables.MINBOT_PROXY_NODE -string "$node" "${LAUNCHD_PLIST_TEMP}"
   /usr/bin/plutil -lint "${LAUNCHD_PLIST_TEMP}" >/dev/null
-  daemon_admin _start-service "${RUNTIME_CONFIG}" "${LAUNCHD_PLIST_TEMP}"
+  if [[ "$sing_box_path" == "${DAEMON_DIR}/sing-box" ]]; then
+    daemon_admin _start-bundled-service "${RUNTIME_CONFIG}" "${LAUNCHD_PLIST_TEMP}"
+  else
+    daemon_admin _start-service "${RUNTIME_CONFIG}" "${LAUNCHD_PLIST_TEMP}"
+  fi
   echo "MinBot selective proxy is enabled and running in the background."
   echo "Check it with: ${INSTALL_NAME} status"
 }
@@ -658,7 +690,7 @@ on run argv
   repeat with arg in argv
     set cmd to cmd & " " & quoted form of (contents of arg)
   end repeat
-  do shell script cmd with administrator privileges with prompt "Selective Proxy 需要管理员授权以更改网络连接。"
+  do shell script cmd with administrator privileges with prompt "授权此 Mac 用户控制代理。安装后，日常连接、断开和切换模式无需再次授权。"
 end run
 APPLESCRIPT
   else
@@ -668,6 +700,12 @@ APPLESCRIPT
 
 start_service() {
   install -d -m 0700 "${DAEMON_DIR}"
+  if [[ "${3:-}" == bundled ]]; then
+    # launchd must never run an executable inside a user-writable app or mounted image.
+    install -m 0700 -o root -g wheel "$BUNDLED_CORE" "${DAEMON_DIR}/sing-box.new"
+    /usr/bin/codesign --verify --strict --all-architectures "${DAEMON_DIR}/sing-box.new"
+    mv -f "${DAEMON_DIR}/sing-box.new" "${DAEMON_DIR}/sing-box"
+  fi
   install -m 0700 -o root -g wheel "${BASH_SOURCE[0]}" "${DAEMON_DIR}/launcher.sh"
   install -m 0600 -o root -g wheel "$1" "${DAEMON_CONFIG}"
   install -m 0644 -o root -g wheel "$2" "${DAEMON_PLIST}"
@@ -994,12 +1032,46 @@ case "${1:-install}" in
     run_proxy
     ;;
   enable)
-    if [[ "${MINBOT_GUI_AUTH:-0}" == 1 ]] && ! command -v sing-box >/dev/null; then install_sing_box; fi
-    enable_daemon
+    if [[ "${MINBOT_GUI_AUTH:-0}" == 1 ]]; then
+      if [[ -x "$BUNDLED_CORE" ]]; then
+        export PATH="${RESOURCE_DIR}/../MacOS:/usr/bin:/bin:/usr/sbin:/sbin"
+      elif ! command -v sing-box >/dev/null; then
+        install_sing_box
+      fi
+    fi
+    if [[ "${MINBOT_GUI_AUTH:-0}" == 1 && -f "$RESOURCE_DIR/control.sh" ]]; then
+      source "$RESOURCE_DIR/control.sh"
+      switch_proxy "$ROUTING_MODE"
+    else
+      enable_daemon
+    fi
     ;;
   disable)
     require_macos
-    daemon_admin _stop-service
+    if [[ "${MINBOT_GUI_AUTH:-0}" == 1 && -f "$RESOURCE_DIR/control.sh" ]]; then
+      source "$RESOURCE_DIR/control.sh"
+      if [[ -x "$BUNDLED_CORE" ]]; then
+        export PATH="${RESOURCE_DIR}/../MacOS:/usr/bin:/bin:/usr/sbin:/sbin"
+      fi
+      switch_proxy off
+    else
+      daemon_admin _stop-service
+    fi
+    ;;
+  _install-switch)
+    [[ "$EUID" == 0 ]] || exit 1
+    export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+    source "$RESOURCE_DIR/control.sh"
+    install_switch "$2" "$3" "$4" "$5"
+    ;;
+  _switch-service)
+    [[ "$EUID" == 0 ]] || exit 1
+    export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+    case "$2" in
+      off) stop_service ;;
+      selective|global) start_service "$DAEMON_DIR/control/$2.json" "$DAEMON_DIR/control/$2.plist" ;;
+      *) exit 2 ;;
+    esac
     ;;
   status)
     daemon_status "${@:2}"
@@ -1019,10 +1091,14 @@ case "${1:-install}" in
     export PATH=/usr/bin:/bin:/usr/sbin:/sbin
     run_with_scoped_dns "$2" "$3"
     ;;
-  _start-service|_stop-service)
+  _start-service|_start-bundled-service|_stop-service)
     [[ "$EUID" == 0 ]] || exit 1
     export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-    if [[ "$1" == _start-service ]]; then start_service "$2" "$3"; else stop_service; fi
+    case "$1" in
+      _start-service) start_service "$2" "$3" ;;
+      _start-bundled-service) start_service "$2" "$3" bundled ;;
+      _stop-service) stop_service ;;
+    esac
     ;;
   _install-cli-current)
     install_cli install

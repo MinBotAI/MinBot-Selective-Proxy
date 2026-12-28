@@ -5,9 +5,11 @@ app="${1:-$HOME/Applications/Selective Proxy.app}"
 contents="$app/Contents"
 res="$contents/Resources"
 mkdir -p "$contents/MacOS" "$res"
-swiftc -target "$(uname -m)-apple-macos13.0" -O -parse-as-library Panel.swift -o "$contents/MacOS/SelectiveProxy"
+swiftc -target "$(uname -m)-apple-macos13.0" -O -parse-as-library Panel.swift snapshot.swift -o "$contents/MacOS/SelectiveProxy"
 install -m 755 ../../install-macos.sh "$res/minbot-proxy"
-cp snapshot.py "$res/"
+cp control.sh "$res/"
+xcrun --sdk macosx clang -Wall -Wextra -Werror -Os -mmacosx-version-min=13.0 ProxySwitch.c -o "$contents/MacOS/ProxySwitch"
+codesign --force --sign - "$contents/MacOS/ProxySwitch"
 icon_tmp="$(mktemp -d)"
 trap 'rm -rf "$icon_tmp"' EXIT
 iconset="$icon_tmp/Proxy.iconset"
@@ -29,6 +31,6 @@ done
 /usr/bin/python3 - "$contents/Info.plist" <<'PY'
 import plistlib,sys
 with open(sys.argv[1],"wb") as f:
-    plistlib.dump(dict(CFBundleIdentifier="ai.minbot.selective-proxy.panel",CFBundleName="Selective Proxy",CFBundleIconFile="Proxy.icns",CFBundleExecutable="SelectiveProxy",CFBundlePackageType="APPL",CFBundleVersion="5",CFBundleShortVersionString="1.3.0"),f)
+    plistlib.dump(dict(CFBundleIdentifier="ai.minbot.selective-proxy.panel",CFBundleName="Selective Proxy",CFBundleIconFile="Proxy.icns",CFBundleExecutable="SelectiveProxy",CFBundlePackageType="APPL",CFBundleVersion="7",CFBundleShortVersionString="1.3.2"),f)
 PY
 codesign --force --sign - "$app"

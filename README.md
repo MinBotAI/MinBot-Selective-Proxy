@@ -29,7 +29,7 @@ Mac 1.3.0 通过固定公钥的 TLS 接口验证权限后才显示管理入口�
 然后按下方步骤连接。
 
 **首次从源码安装**需要 macOS 13 或更高版本、Xcode 命令行工具和 Homebrew。
-缺少命令行工具时，可运行 `xcode-select --install`，等待安装完成。下载并解压 [Mac 客户端 1.3.0 源码](https://github.com/MinBotAI/MinBot-Selective-Proxy/archive/refs/tags/v1.5.6.zip)，在包含 `README.md` 的仓库根目录运行以下命令。首次连接时，客户端会通过 Homebrew 安装缺少的 sing-box。
+缺少命令行工具时，可运行 `xcode-select --install`，等待安装完成。下载并解压 [Mac 客户端 1.3.2 源码](https://github.com/MinBotAI/MinBot-Selective-Proxy/archive/refs/tags/v1.5.7.zip)，在包含 `README.md` 的仓库根目录运行以下命令。首次连接时，客户端会通过 Homebrew 安装缺少的 sing-box。
 
 ```bash
 bash clients/macos/build.sh
@@ -38,7 +38,7 @@ open "$HOME/Applications/Selective Proxy.app"
 
 1. 选择「按需代理」或「全局代理」，点击「连接代理」。按需模式适合 Codex、ChatGPT、Antigravity 和指定 IP。全局模式会代理公网 TCP，局域网直连。
 2. 首次连接时，在「代理账号」窗口输入代理服务提供的用户名和密码，点击「保存」。代理密码保存在 macOS 登录钥匙串中。
-3. macOS 弹出系统授权框时，使用这台 Mac 的管理员账号授权。面板显示「按需代理中」或「全局代理中」后，代理会在后台运行，关闭面板也会保持连接。
+3. Mac 1.3.2 首次使用时，请用 Mac 管理员账号授权安装后台服务。此后同一 Mac 用户可直接连接、断开和切换模式。重新保存代理账号或更换 Mac 用户后，需要再次授权。面板显示「按需代理中」或「全局代理中」后，代理会在后台运行，关闭面板也会保持连接。
 
 要停用后台代理，点击「断开连接」。如果 Google 首页跳到香港，可在「连接详情」中点击「打开美国 Google」。
 

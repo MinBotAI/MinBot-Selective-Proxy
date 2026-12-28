@@ -44,6 +44,7 @@ struct Snapshot: Decodable {
             process.arguments = arguments
             var env = ProcessInfo.processInfo.environment
             env["MINBOT_DOMAINS_JSON"] = "1"
+            env["MINBOT_GUI_AUTH"] = "1"
             process.environment = env
             process.standardOutput = pipe
             process.standardError = pipe
@@ -107,18 +108,7 @@ struct Snapshot: Decodable {
 
     func sample() async {
         let account = accountRevision
-        let value: Snapshot? = await Task.detached {
-            let task = Process(), pipe = Pipe()
-            task.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-            task.arguments = [resources.appendingPathComponent("snapshot.py").path]
-            task.standardOutput = pipe
-            do {
-                try task.run()
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                task.waitUntilExit()
-                return try JSONDecoder().decode(Snapshot.self, from: data)
-            } catch { return nil }
-        }.value
+        let value: Snapshot? = await Task.detached { readSnapshot() }.value
         let now = ProcessInfo.processInfo.systemUptime
         let next = value ?? Snapshot(status: "状态读取失败")
         speed = ["—", "—"]
