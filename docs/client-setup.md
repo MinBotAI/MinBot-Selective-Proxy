@@ -13,7 +13,7 @@
 ## macOS 全 App
 
 打开 Wayline，点击圆形电源键。首次连接时输入代理账号和密码，点「保存并连接」，按提示授权。密码保存在登录钥匙串。
-默认按需代理，需要时可以打开「全局模式」。升级到 1.4.1 后请重新连接一次，让新规则生效。
+默认按需代理，需要时可以打开「全局模式」。1.4.1 及更早版本请先手动安装 Wayline 1.4.2，再重新连接。之后可自动更新。
 
 连接期间，macOS 会将 Codex、Google、YouTube、Wikipedia、Reddit、Instagram、Antigravity 及常用 CDN 的系统 DNS 查询交给 TUN，并阻断 853 端口（DoT/DoQ）使其回退到 TUN DNS；Antigravity、Codex、ChatGPT 的全部公网 UDP 会被拒绝以防泄露本地出口。即使 Wi-Fi 下发了局域网 DNS，客户端也能保留这些站点的域名，由代理出口解析。断开连接时，这组临时解析规则自动释放。按需模式也覆盖 `Antigravity.app` 内的语言服务器和 `antigravity` / `codex` CLI。
 若 Google 底部显示本地地址并标注「来自您的设备」，需在 macOS 定位服务或 Chrome 网站权限中关闭对 `google.com` 的定位授权；若 Google 首页跳到香港，可在「连接详情」点击「打开 Google」，
@@ -22,11 +22,11 @@
 ```bash
 curl --fail --silent --show-error --location \
   --proto '=https' --tlsv1.2 \
-  https://raw.githubusercontent.com/MinBotAI/MinBot-Selective-Proxy/v1.5.8/install-macos.sh \
+  https://raw.githubusercontent.com/MinBotAI/MinBot-Selective-Proxy/v1.5.9/install-macos.sh \
   | bash
 ```
 
-以上为已发布的命令行版本。要使用当前分支的内置规则，可在仓库根目录运行 `bash install-macos.sh install`。脚本会安装 sing-box 和 `minbot-proxy`，然后在终端提示用户名，并通过 macOS
+脚本会安装 sing-box 和 `minbot-proxy`，然后在终端提示用户名，并通过 macOS
 Keychain 提示录入密码。
 
 ```bash

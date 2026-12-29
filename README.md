@@ -21,16 +21,18 @@ TCP 端口，但始终拒绝私网、回环、链路本地和保留地址。TLS 
 Mac 1.3.0 通过固定公钥的 TLS 接口验证权限后才显示管理入口。请先更新服务端。
 旧面板匿名读取时列表为空，普通账号不能提交添加或删除。
 公开规则不含域名，所有版本的 Mac 和使用公开 PAC 的客户端都不再按共享域名自动分流。
-Wayline 1.4.1 的按需模式内置 Google 搜索、账号、Gmail、Drive、Gemini、YouTube、Wikipedia、Reddit、Cloudflare 控制台和 Bright Horizons 等常用服务的网页规则。需要代理所有公网 TCP 时，请开启「全局模式」。
+Wayline 的按需模式内置 Google 搜索、账号、Gmail、Drive、Gemini、YouTube、Wikipedia、Reddit、Cloudflare 控制台和 Bright Horizons 等常用服务的网页规则。需要代理所有公网 TCP 时，请开启「全局模式」。
 
 ### macOS 图形客户端
 
-打开 Wayline 1.4.1 安装包，将 Wayline.app 拖入「应用程序」，再从那里打开。升级后请重新连接一次，按提示授权以更新分流规则。
+[下载 Wayline 1.4.2](https://github.com/MinBotAI/MinBot-Selective-Proxy/releases/download/v1.5.9/Wayline-1.4.2.dmg)（macOS 13 及以上，Apple 芯片和 Intel 芯片）。
 
-从 1.3.3 版起，已启用自动更新的客户端会在启动时和运行期间每 6 小时检查更新。新版本会在后台下载，待面板空闲并切到后台后自动安装和重启。也可以从应用菜单选择「检查更新…」。1.3.2 及更早版本需要手动升级一次。
+**1.4.1 及更早版本需手动升级一次。** 退出旧版，打开安装包，将 Wayline 拖入「应用程序」并替换已有版本。打开 Wayline 后重新连接，按提示授权以更新分流规则。
+
+从 1.4.2 版起，已启用自动更新的客户端会在启动时和运行期间每 6 小时检查更新。新版本会在后台下载，待面板空闲并切到后台后自动安装和重启。也可以从应用菜单选择「检查更新…」。
 
 **首次从源码安装**需要 macOS 13 或更高版本、Xcode 命令行工具和 Homebrew。
-缺少命令行工具时，可运行 `xcode-select --install`，等待安装完成。使用 Wayline 1.4.1 源码，在包含 `README.md` 的仓库根目录运行以下命令。首次连接时，客户端会通过 Homebrew 安装缺少的 sing-box。
+缺少命令行工具时，可运行 `xcode-select --install`，等待安装完成。使用 Wayline 1.4.2 源码，在包含 `README.md` 的仓库根目录运行以下命令。首次连接时，客户端会通过 Homebrew 安装缺少的 sing-box。
 
 ```bash
 bash clients/macos/build.sh

@@ -3,10 +3,12 @@
 readonly sparkle_version=2.11.1
 readonly sparkle_digest=d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98
 readonly sparkle_dir="$PWD/../../dist/Sparkle-$sparkle_version"
-readonly sparkle_account=ai.minbot.selective-proxy.panel
-readonly sparkle_pubkey='H1T3RJnLb/VPkPs+5tGtIUFeQWapPZXsT5wzBqPvJqI='
+readonly bundle_id=ai.minbot.selective-proxy.panel
+readonly sparkle_account=ai.minbot.wayline.sparkle
+readonly sparkle_feed=wayline.xml
+readonly sparkle_pubkey='M4bVbV//AQv5bXP4dz2ehPsBigWPY89AlTMDtpMUY4Q='
 readonly releases=https://github.com/MinBotAI/MinBot-Selective-Proxy/releases
-readonly mac_version=1.4.1 mac_build=11
+readonly mac_version=1.4.2 mac_build=12
 
 prepare_sparkle() (
   mkdir -p "$sparkle_dir"
@@ -41,7 +43,7 @@ embed_sparkle() {
   plutil -replace CFBundleShortVersionString -string "$mac_version" "$plist"
   plutil -replace CFBundleVersion -string "$mac_build" "$plist"
   plutil -replace LSMinimumSystemVersion -string 13.0 "$plist"
-  plutil -replace SUFeedURL -string "$releases/latest/download/appcast.xml" "$plist"
+  plutil -replace SUFeedURL -string "$releases/latest/download/$sparkle_feed" "$plist"
   plutil -replace SUPublicEDKey -string "$sparkle_pubkey" "$plist"
   plutil -replace SUScheduledCheckInterval -integer 21600 "$plist"
   for option in SUEnableAutomaticChecks SUAutomaticallyUpdate SUVerifyUpdateBeforeExtraction SURequireSignedFeed SURequireFeedBundleIdentifier; do
