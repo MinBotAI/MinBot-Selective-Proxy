@@ -7,7 +7,8 @@ readonly SWITCH_BIN="${BASH_SOURCE[0]%/*}/../MacOS/ProxySwitch"
 
 account_revision() {
   # The panel atomically replaces this file even on a password-only save.
-  /usr/bin/stat -f '132-%i-%m-%c' "$USERNAME_FILE"
+  # Bump the prefix when the saved root-owned routing templates change.
+  /usr/bin/stat -f '134-%i-%m-%c' "$USERNAME_FILE"
 }
 
 switch_proxy() {

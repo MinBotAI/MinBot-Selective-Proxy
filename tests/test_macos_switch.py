@@ -66,8 +66,8 @@ def test_local_switch(tmp_path):
                 address.unlink(missing_ok=True)
 
 
-@pytest.mark.parametrize("already_connected", [False, True])
-def test_one_approval_for_repeated_gui_actions(tmp_path, already_connected):
+@pytest.mark.parametrize("initial", ["new", "connected", "old_templates"])
+def test_one_approval_for_repeated_gui_actions(tmp_path, initial):
     res = tmp_path / "Mac App/Resources"
     exe = res.parent / "MacOS"
     res.mkdir(parents=True)
@@ -75,14 +75,22 @@ def test_one_approval_for_repeated_gui_actions(tmp_path, already_connected):
     config = tmp_path / "minbot-selective-proxy"
     config.mkdir()
     (config / "username").write_text("guest\n")
+    if initial == "old_templates":
+        # The same account was enrolled before the Google Search routing update.
+        previous = subprocess.check_output(
+            ["/usr/bin/stat", "-f", "132-%i-%m-%c", config / "username"]
+        )
+        (tmp_path / "revision").write_bytes(previous)
     for path, text in {
-        exe / "ProxySwitch": """[[ -f "$HOME/installed" ]] || exit 78
+        exe / "ProxySwitch": """[[ -f "$HOME/revision" ]] || exit 78
+[[ "$1" == off || "$2" == "$(cat "$HOME/revision")" ]] || exit 78
 echo "$1" >> "$HOME/actions"
 """,
         exe / "sing-box": '[[ "$1" == check && -s "$3" ]]',
         exe / "ProxyRuntime": '[[ "$1" == render && -s "$2" ]]',
         res / "approval": """[[ "$2" == "$HOME/Mac App/Resources/minbot-proxy" && "$3" == _install-switch ]] || exit 9
 echo "$4" >> "$HOME/installed"
+echo "$5" > "$HOME/revision"
 cp "$6"/*.plist "$HOME/"
 """,
     }.items():
@@ -95,7 +103,7 @@ cp "$6"/*.plist "$HOME/"
     launcher = res / "minbot-proxy"
     launcher.write_text(script)
     env = dict(os.environ, XDG_CONFIG_HOME=str(tmp_path), HOME=str(tmp_path), MINBOT_GUI_AUTH="1")
-    prefix = [["disable"]] if already_connected else []
+    prefix = [["disable"]] if initial == "connected" else []
     for args in prefix + [["enable", "selective"], ["disable"], ["enable", "global"], ["disable"]]:
         subprocess.run(["/bin/bash", launcher, *args], env=env, check=True, timeout=10)
     assert (tmp_path / "installed").read_text().splitlines() == [str(os.getuid())]

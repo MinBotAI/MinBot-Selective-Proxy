@@ -7,6 +7,8 @@ output="${2:?Path for the new DMG}"
 [[ "$output" == /* ]] || output="$PWD/$output"
 [[ ! -e "$output" ]]
 cd "$(dirname "$0")"
+source ./sparkle.sh
+prepare_sparkle
 [[ "$(shasum -a 256 "$base" | awk '{print $1}')" == 8cd1a24596edda52a95089fe9fb48e0262601ab75b73b57c8eed7db80f45fb07 ]]
 tmp="$(mktemp -d)"
 mount="$tmp/mount"
@@ -18,7 +20,7 @@ cleanup() {
 }
 trap cleanup EXIT
 for arch in arm64 x86_64; do
-  swiftc -target "$arch-apple-macos13.0" -O -parse-as-library Panel.swift snapshot.swift -o "$tmp/panel-$arch"
+  compile_panel "$arch" "$tmp/panel-$arch"
 done
 hdiutil convert "$base" -format UDRW -o "$tmp/disk.dmg"
 hdiutil attach -nobrowse -mountpoint "$mount" "$tmp/disk.dmg"
@@ -30,9 +32,11 @@ lipo -create "$tmp"/panel-* -output "$bin/SelectiveProxy"
 xcrun --sdk macosx clang -Wall -Wextra -Werror -Os -arch arm64 -arch x86_64 -mmacosx-version-min=13.0 ProxySwitch.c -o "$bin/ProxySwitch"
 codesign --force --sign - "$bin/ProxySwitch"
 install -m 755 ../../install-macos.sh "$res/minbot-proxy"
+for mode in global selective; do
+  "$res/minbot-proxy" _print-template "$mode" > "$res/$mode.json"
+done
 install -m 644 control.sh "$res/control.sh"
-plutil -replace CFBundleVersion -string 7 "$contents/Info.plist"
-plutil -replace CFBundleShortVersionString -string 1.3.2 "$contents/Info.plist"
+embed_sparkle "$app"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict --all-architectures "$app"
 for mode in global selective; do "$bin/sing-box" check -c "$res/$mode.json"; done

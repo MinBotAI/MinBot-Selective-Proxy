@@ -115,6 +115,28 @@ def test_macos_global_mode_allows_udp_direct_and_proxies_tcp() -> None:
     assert route["final"] == "minbot-egress"
 
 
+def test_macos_selective_google_search_is_independent_of_public_feed() -> None:
+    installer = Path(__file__).resolve().parents[1] / "install-macos.sh"
+    route = json.loads(subprocess.check_output(
+        ["bash", str(installer), "_print-template", "selective"]
+    ))["route"]
+    search = next(s for s in route["rule_set"] if s["tag"] == "google-search")
+    assert search["type"] == "inline"
+    assert search["rules"] == [{"domain": [
+        "google.com", "www.google.com", "google.com.hk", "www.google.com.hk",
+        "google.com.sg", "www.google.com.sg", "www.gstatic.com", "ssl.gstatic.com",
+    ]}]
+    rules = route["rules"]
+    sniff = next(i for i, rule in enumerate(rules) if rule["action"] == "sniff")
+    quic = rules.index({"network": "udp", "port": 443, "rule_set": "google-search",
+                        "action": "reject", "no_drop": True})
+    udp_direct = rules.index({"network": "udp", "action": "route", "outbound": "direct"})
+    web = rules.index({"network": "tcp", "port": [80, 443], "rule_set": "google-search",
+                       "action": "route", "outbound": "minbot-egress"})
+    assert sniff < quic < udp_direct < web
+    assert route["final"] == "direct"
+
+
 def test_macos_tun_template_preserves_allowlisted_domains_for_http_proxy() -> None:
     repository = Path(__file__).resolve().parents[1]
     result = subprocess.run(
@@ -334,7 +356,7 @@ def test_macos_installer_reports_its_version() -> None:
         text=True,
     )
 
-    assert result.stdout.strip() == "minbot-proxy 1.5.7"
+    assert result.stdout.strip() == "minbot-proxy 1.5.8"
 
 
 def test_tls_certificate_and_key_must_be_configured_together(monkeypatch) -> None:

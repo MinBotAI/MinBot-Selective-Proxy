@@ -15,6 +15,7 @@ struct Snapshot: Decodable {
     var down: Int64?
 }
 @MainActor final class Monitor: ObservableObject {
+    private(set) static var activeChanges = 0
     @Published var current = Snapshot()
     @Published var domains = [String]()
     @Published var feedStatus = "读取中"
@@ -79,11 +80,12 @@ struct Snapshot: Decodable {
 
     func apply(additions: [String], removals: [String]) async -> Bool {
         guard canManage, !editing else { return false }
+        Self.activeChanges += 1
         editing = true
         revision += 1
         let started = revision
         actionError = ""
-        defer { editing = false }
+        defer { editing = false; Self.activeChanges -= 1 }
         let changes = additions.map { ($0, false) } + removals.map { ($0, true) }
         for (index, change) in changes.enumerated() {
             let (domain, remove) = change
@@ -125,10 +127,11 @@ struct Snapshot: Decodable {
 
     func command(_ arguments: [String]) {
         guard !connecting else { return }
+        Self.activeChanges += 1
         connecting = true
         actionError = ""
         Task {
-            defer { connecting = false }
+            defer { connecting = false; Self.activeChanges -= 1 }
             do {
                 try await Task.detached {
                     let process = Process(), pipe = Pipe()
@@ -206,7 +209,7 @@ struct Panel: View {
                         metric("TUN 下载", monitor.speed[1])
                         metric("网络接口", monitor.current.interface ?? "—")
                     }.padding(.vertical, 8)
-                    Link("打开美国 Google", destination: URL(string: "https://www.google.com/ncr")!)
+                    Link("打开 Google", destination: URL(string: "https://www.google.com/ncr")!)
                     Text("全局模式下，公网 TCP 走代理，局域网直连。公网 UDP/443 会回退到 TCP，其他公网 UDP 直连，对方可见本地网络的出口 IP。").font(.caption).foregroundStyle(.secondary)
                     }
                 }.padding(5)
@@ -299,7 +302,7 @@ struct Panel: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("代理模式").font(.headline)
             HStack(spacing: 10) {
-                modeCard("selective", "按需代理", "指定应用和 IP", "point.3.connected.trianglepath.dotted")
+                modeCard("selective", "按需代理", "Google 搜索、指定应用和 IP", "point.3.connected.trianglepath.dotted")
                 modeCard("global", "全局代理", "公网 TCP 走代理", "globe")
             }
         }.onChange(of: monitor.current.mode) { mode in
@@ -531,5 +534,16 @@ private struct WebsiteManager: View {
 
 }
 @main struct ProxyApp: App {
-    var body: some Scene { WindowGroup("Selective Proxy") { Panel() }.defaultSize(width: 650, height: 430) }
+    @StateObject private var updates = Updates()
+
+    var body: some Scene {
+        WindowGroup("Selective Proxy") { Panel() }
+            .defaultSize(width: 650, height: 430)
+            .commands {
+                CommandGroup(after: .appInfo) {
+                    Button("检查更新…") { updates.checkNow() }
+                        .disabled(!updates.canCheck)
+                }
+            }
+    }
 }

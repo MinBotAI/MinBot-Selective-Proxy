@@ -1,0 +1,38 @@
+#!/bin/bash
+# Generate one full, signed update per GitHub release. The private key stays in Keychain.
+set -euo pipefail
+tag="${1:?Expected release tag, e.g. v1.5.8}"
+archive="${2:?Path to the release DMG}"
+[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+[[ "$archive" == /* ]] || archive="$PWD/$archive"
+cd "$(dirname "$0")"
+source ./sparkle.sh
+prepare_sparkle
+tools="$sparkle_dir/bin"
+if [[ "$("$tools/generate_keys" --account "$sparkle_account" -p)" != "$sparkle_pubkey" ]]; then
+  echo 'The release signing key is missing from this login Keychain.' >&2
+  exit 1
+fi
+name="MinBot-Selective-Proxy-$mac_version.dmg"
+[[ -f "$archive" && "${archive##*/}" == "$name" ]]
+work="$(mktemp -d)"
+trap 'rm -f "$work/$name" "$work/appcast.xml"; rmdir "$work"' EXIT
+cp "$archive" "$work/$name"
+"$tools/generate_appcast" --account "$sparkle_account" --maximum-deltas 0 \
+  --download-url-prefix "$releases/download/$tag/" "$work"
+"$tools/sign_update" --account "$sparkle_account" --verify "$work/appcast.xml"
+signature="$(python3 - "$work/appcast.xml" "$releases/download/$tag/$name" "$mac_build" "$mac_version" "$sparkle_account" <<'PY'
+import sys, xml.etree.ElementTree as ET
+path, url, build, version, identifier = sys.argv[1:]
+ns = '{http://www.andymatuschak.org/xml-namespaces/sparkle}'
+item, = ET.parse(path).findall('./channel/item')
+assert item.findtext(ns+'version') == build
+assert item.findtext(ns+'shortVersionString') == version
+assert identifier in ET.parse(path).findall('.//'+ns+'bundleIdentifier')[0].text.split()
+enclosure = item.find('enclosure')
+assert enclosure.get('url') == url
+print(enclosure.attrib[ns+'edSignature'])
+PY
+)"
+"$tools/sign_update" --account "$sparkle_account" --verify "$archive" "$signature"
+cp "$work/appcast.xml" "${archive%/*}/appcast.xml"

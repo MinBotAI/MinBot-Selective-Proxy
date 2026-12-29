@@ -4,7 +4,7 @@
 set -euo pipefail
 
 readonly SCRIPT_REPOSITORY="${MINBOT_PROXY_GIT_URL:-https://github.com/MinBotAI/MinBot-Selective-Proxy.git}"
-readonly VERSION="1.5.7"
+readonly VERSION="1.5.8"
 ROUTING_MODE=selective
 readonly KEYCHAIN_SERVICE="ai.minbot.selective-proxy"
 readonly MANAGEMENT_API_URL="https://minbot-egress.local:31528/api/domains"
@@ -248,6 +248,13 @@ emit_selective_config() {
       },
       {
         "network": "udp",
+        "port": 443,
+        "rule_set": "google-search",
+        "action": "reject",
+        "no_drop": true
+      },
+      {
+        "network": "udp",
         "rule_set": "minbot-domains",
         "action": "reject",
         "no_drop": true
@@ -292,6 +299,13 @@ emit_selective_config() {
         "outbound": "direct"
       },
       {
+        "network": "tcp",
+        "port": [80, 443],
+        "rule_set": "google-search",
+        "action": "route",
+        "outbound": "minbot-egress"
+      },
+      {
         "rule_set": "minbot-domains",
         "action": "route",
         "outbound": "minbot-egress"
@@ -317,6 +331,20 @@ emit_selective_config() {
         "format": "source",
         "url": "http://142.11.254.133:31456/domains.sing-box.json",
         "update_interval": "5m"
+      },
+      {
+        "type": "inline",
+        "tag": "google-search",
+        "rules": [
+          {
+            "domain": [
+              "google.com", "www.google.com",
+              "google.com.hk", "www.google.com.hk",
+              "google.com.sg", "www.google.com.sg",
+              "www.gstatic.com", "ssl.gstatic.com"
+            ]
+          }
+        ]
       }
     ]
   }
