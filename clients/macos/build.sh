@@ -7,7 +7,7 @@ app="${1:-$HOME/Applications/Wayline.app}"
 contents="$app/Contents"
 res="$contents/Resources"
 mkdir -p "$contents/MacOS" "$res"
-compile_panel "$(uname -m)" "$contents/MacOS/SelectiveProxy"
+compile_panel "$(uname -m)" "$contents/MacOS/Wayline"
 install -m 755 ../../install-macos.sh "$res/minbot-proxy"
 cp control.sh "$res/"
 xcrun --sdk macosx clang -Wall -Wextra -Werror -Os -mmacosx-version-min=13.0 ProxySwitch.c -o "$contents/MacOS/ProxySwitch"
@@ -32,7 +32,7 @@ done
 /usr/bin/python3 - "$contents/Info.plist" <<'PY'
 import plistlib,sys
 with open(sys.argv[1],"wb") as f:
-    plistlib.dump(dict(CFBundleIdentifier="ai.minbot.selective-proxy.panel",CFBundleName="Wayline",CFBundleIconFile="Proxy.icns",CFBundleExecutable="SelectiveProxy",CFBundlePackageType="APPL"),f)
+    plistlib.dump(dict(CFBundleIdentifier="ai.minbot.selective-proxy.panel",CFBundleName="Wayline",CFBundleIconFile="Proxy.icns",CFBundleExecutable="Wayline",CFBundlePackageType="APPL"),f)
 PY
 embed_sparkle "$app"
 codesign --force --sign - "$app"

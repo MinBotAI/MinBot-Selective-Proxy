@@ -68,10 +68,10 @@ def test_monitor_refresh_and_restore(cli_env, quit_signal):
     output = b''
     try:
         deadline = time.monotonic() + 8
-        while output.count(b'MinBot Proxy |') < 2 and time.monotonic() < deadline:
+        while output.count(b'Wayline |') < 2 and time.monotonic() < deadline:
             if select.select([master], [], [], 0.2)[0]:
                 output += os.read(master, 65536)
-        assert output.count(b'MinBot Proxy |') >= 2
+        assert output.count(b'Wayline |') >= 2
         if quit_signal:
             process.send_signal(quit_signal)
         else:

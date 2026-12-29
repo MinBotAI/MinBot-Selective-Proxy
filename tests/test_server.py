@@ -130,12 +130,21 @@ def test_macos_selective_builtin_sites_are_independent_of_public_feed() -> None:
         "aistudio.google.com", "notebooklm.google", "notebook.google",
         "www.googleapis.com", "ssl.gstatic.com",
         "lh3.googleusercontent.com", "www.youtube.com", "i.ytimg.com", "rr1.googlevideo.com",
+        "wikipedia.org", "en.wikipedia.org", "zh.m.wikipedia.org", "upload.wikimedia.org",
+        "commons.wikimedia.org", "www.wikidata.org", "wikimediafoundation.org", "w.wiki",
+        "reddit.com", "www.reddit.com", "old.reddit.com", "oauth.reddit.com", "sh.reddit.com",
+        "redd.it", "i.redd.it", "v.redd.it", "preview.redd.it", "www.redditmedia.com",
+        "www.redditstatic.com", "matrix.redditspace.com",
         "dash.cloudflare.com", "api.cloudflare.com", "challenges.cloudflare.com",
         "brighthorizons.com", "bhlogin.brighthorizons.com", "my.brighthorizons.com",
         "brighthorizons.my.site.com", "www.brighthorizons.co.uk",
     ):
         assert domain_is_allowed(host, suffixes), host
-    for host in ("notgoogle.com", "google.com.example.org", "example.com", "feishu.cn", "other.my.site.com", "cdnjs.cloudflare.com"):
+    for host in (
+        "notgoogle.com", "google.com.example.org", "example.com", "feishu.cn",
+        "other.my.site.com", "cdnjs.cloudflare.com", "notreddit.com", "other.wiki",
+        "wikipedia.org.example.com", "notredd.it", "reddit.com.example.org",
+    ):
         assert not domain_is_allowed(host, suffixes)
     assert set(suffixes) <= scoped_dns_domains(installer)
     rules = route["rules"]
@@ -372,7 +381,7 @@ def test_macos_installer_reports_its_version() -> None:
         text=True,
     )
 
-    assert result.stdout.strip() == "minbot-proxy 1.5.8"
+    assert result.stdout.strip() == "minbot-proxy 1.5.9"
 
 
 def test_tls_certificate_and_key_must_be_configured_together(monkeypatch) -> None:
@@ -604,7 +613,7 @@ async def test_direct_pac_endpoint_is_public_but_proxy_requests_require_auth() -
     assert b"application/x-ns-proxy-autoconfig" in pac_response
     assert b"PROXY proxy.example:3128" in pac_response
     assert proxy_response.startswith(b"HTTP/1.1 407 Proxy Authentication Required")
-    assert b"Proxy-Authenticate: Basic" in proxy_response
+    assert b'Proxy-Authenticate: Basic realm="Wayline"' in proxy_response
 
 
 @pytest.mark.asyncio

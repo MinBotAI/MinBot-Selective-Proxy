@@ -1,10 +1,11 @@
 #!/bin/bash
 # MinBot Selective Proxy macOS installer and launcher
+# Keep the exact marker above so older installations can verify Wayline updates.
 
 set -euo pipefail
 
 readonly SCRIPT_REPOSITORY="${MINBOT_PROXY_GIT_URL:-https://github.com/MinBotAI/MinBot-Selective-Proxy.git}"
-readonly VERSION="1.5.8"
+readonly VERSION="1.5.9"
 ROUTING_MODE=selective
 readonly KEYCHAIN_SERVICE="ai.minbot.selective-proxy"
 readonly MANAGEMENT_API_URL="https://minbot-egress.local:31528/api/domains"
@@ -141,6 +142,8 @@ readonly BUILTIN_WEB_DOMAINS=(
   about.google blog.google safety.google photos.google
   antigravity.google antigravity-unleash.goog ai.dev dns.google pki.goog g.co goo.gl
   youtube.com youtu.be youtube-nocookie.com googlevideo.com ytimg.com
+  wikipedia.org wikimedia.org wikidata.org wikimediafoundation.org w.wiki
+  reddit.com redd.it redditmedia.com redditstatic.com redditspace.com
   dash.cloudflare.com api.cloudflare.com challenges.cloudflare.com
   brighthorizons.com brighthorizons.co.uk brighthorizons.my.site.com
 )
@@ -393,7 +396,7 @@ install_cli() {
     grep -q '^# MinBot Selective Proxy macOS installer and launcher$' "${current_source}"; then
     mkdir -p "${install_dir}"
     if [[ -e "${install_path}" && "${current_source}" -ef "${install_path}" ]]; then
-      echo "MinBot CLI is already installed: ${install_path}"
+      echo "Wayline CLI is already installed: ${install_path}"
     else
       install -m 0755 "${current_source}" "${install_path}"
       echo "Installed ${install_path} from the current script"
@@ -401,7 +404,7 @@ install_cli() {
     return
   fi
 
-  echo "Downloading the latest MinBot CLI from GitHub..."
+  echo "Downloading the latest Wayline CLI from GitHub..."
   download_dir="$(mktemp -d)"
   checkout_dir="${download_dir}/repository"
   if ! GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git \
@@ -416,7 +419,7 @@ install_cli() {
   fi
   source_path="${checkout_dir}/install-macos.sh"
   if ! grep -q '^# MinBot Selective Proxy macOS installer and launcher$' "${source_path}"; then
-    echo "GitHub repository does not contain the expected MinBot installer." >&2
+    echo "GitHub repository does not contain the expected Wayline installer." >&2
     find "${download_dir}" -type f -delete
     find "${download_dir}" -type l -delete
     find "${download_dir}" -depth -type d -exec rmdir {} +
@@ -461,7 +464,7 @@ configure_credentials() {
     -U \
     -a "${username}" \
     -s "${KEYCHAIN_SERVICE}" \
-    -l "MinBot Selective Proxy" \
+    -l "Wayline" \
     -w </dev/tty
 }
 
@@ -698,7 +701,7 @@ run_proxy() {
   trap cleanup_runtime_config EXIT INT TERM
   sudo install -d -m 0700 "${DAEMON_DIR}"
   sudo sing-box check -c "${RUNTIME_CONFIG}"
-  echo "MinBot selective proxy is running. Press Ctrl-C to stop."
+  echo "Wayline is running. Press Ctrl-C to stop."
   sudo /bin/bash "${BASH_SOURCE[0]}" _run-service "$(command -v sing-box)" "${RUNTIME_CONFIG}"
 }
 
@@ -724,7 +727,7 @@ enable_daemon() {
   else
     daemon_admin _start-service "${RUNTIME_CONFIG}" "${LAUNCHD_PLIST_TEMP}"
   fi
-  echo "MinBot selective proxy is enabled and running in the background."
+  echo "Wayline is enabled and running in the background."
   echo "Check it with: ${INSTALL_NAME} status"
 }
 
@@ -793,7 +796,7 @@ stop_service() {
     launchctl bootout "system/${LAUNCHD_LABEL}"
   fi
   launchctl disable "system/${LAUNCHD_LABEL}"
-  echo "MinBot selective proxy background service is disabled."
+  echo "Wayline background service is disabled."
 }
 
 daemon_status() {
@@ -897,7 +900,7 @@ def sample(config_path, label):
 
 
 def render(current, previous=None):
-    lines = ['MinBot Proxy | ' + datetime.datetime.now().strftime('%H:%M:%S'), '─' * 72]
+    lines = ['Wayline | ' + datetime.datetime.now().strftime('%H:%M:%S'), '─' * 72]
     labels = {'RUNNING': '运行中', 'STOPPED': '未运行', 'WAITING': '等待启动', 'UNAVAILABLE': '状态不可读'}
     state = current['status']
     lines.append(f"代理服务  {labels[state]}")
@@ -1039,7 +1042,7 @@ install_all() {
   if ! command -v python3 >/dev/null 2>&1; then
     brew install python
   fi
-  echo "[2/4] Installing MinBot CLI..."
+  echo "[2/4] Installing Wayline CLI..."
   install_cli install
   echo "[3/4] Checking proxy credentials..."
   if [[ -s "${USERNAME_FILE}" ]]; then

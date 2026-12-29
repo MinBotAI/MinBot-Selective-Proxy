@@ -19,9 +19,9 @@ def update_backup(data: bytes, domains: list[str]) -> bytes:
     with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(output, "w") as target:
         routing = json.loads(source.read("karing_routing_group.json"))
         matches = [g for i in routing["items"] for g in i.get("groups", [])
-                   if g.get("name") == "MinBot 选择性代理"]
+                   if g.get("name") in ("Wayline", "MinBot 选择性代理")]
         if len(matches) != 1:
-            raise ValueError("Expected exactly one MinBot proxy routing group")
+            raise ValueError("Expected exactly one Wayline routing group")
         group = matches[0]
         group["domain_suffix"] = sorted(set(group["domain_suffix"]) | suffixes)
         for entry in source.infolist():

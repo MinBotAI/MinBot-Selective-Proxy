@@ -5,7 +5,7 @@ log-level: info
 ipv6: false
 
 proxies:
-  - name: MinBot-Egress
+  - name: Wayline-Egress
     type: http
     server: 142.11.254.133
     port: 31456
@@ -13,10 +13,10 @@ proxies:
     password: REPLACE_WITH_PASSWORD
 
 proxy-groups:
-  - name: MinBot-Selective
+  - name: Wayline
     type: select
     proxies:
-      - MinBot-Egress
+      - Wayline-Egress
 
 rule-providers:
   minbot-domains:
@@ -29,5 +29,5 @@ rule-providers:
     proxy: DIRECT
 
 rules:
-  - RULE-SET,minbot-domains,MinBot-Selective
+  - RULE-SET,minbot-domains,Wayline
   - MATCH,DIRECT

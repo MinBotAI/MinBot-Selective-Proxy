@@ -5,17 +5,17 @@
 
 | 目标 | 推荐客户端 | 覆盖范围 |
 | --- | --- | --- |
-| macOS，包含 Codex、终端和桌面 App | sing-box CLI TUN | 整台 Mac 的 TCP 流量 |
+| macOS，包含 Codex、终端和桌面 App | Wayline 或 sing-box CLI | 按需或全局模式 |
 | Chrome | 本仓库扩展 | 当前 Chrome Profile |
 | iPhone / iPad | Karing | App、Wi-Fi 和蜂窝网络 |
 | 不安装客户端 | 系统 PAC | 仅遵循系统代理的 App |
 
 ## macOS 全 App
 
-使用 Mac 控制面板时，首次点击「连接代理」会打开代理账号设置。账号密码保存在登录钥匙串。
-连接、切换模式和断开通过 macOS 系统授权框完成。命令行客户端仍可在终端使用。
+打开 Wayline，点击圆形电源键。首次连接时输入代理账号和密码，点「保存并连接」，按提示授权。密码保存在登录钥匙串。
+默认按需代理，需要时可以打开「全局模式」。升级到 1.4.1 后请重新连接一次，让新规则生效。
 
-连接期间，macOS 会将 Codex、Google、YouTube、Instagram、Antigravity 及常用 CDN 的系统 DNS 查询交给 TUN，并阻断 853 端口（DoT/DoQ）使其回退到 TUN DNS；Antigravity、Codex、ChatGPT 的全部公网 UDP 会被拒绝以防泄露本地出口。即使 Wi-Fi 下发了局域网 DNS，客户端也能保留这些站点的域名，由代理出口解析。断开连接时，这组临时解析规则自动释放。按需模式也覆盖 `Antigravity.app` 内的语言服务器和 `antigravity` / `codex` CLI。
+连接期间，macOS 会将 Codex、Google、YouTube、Wikipedia、Reddit、Instagram、Antigravity 及常用 CDN 的系统 DNS 查询交给 TUN，并阻断 853 端口（DoT/DoQ）使其回退到 TUN DNS；Antigravity、Codex、ChatGPT 的全部公网 UDP 会被拒绝以防泄露本地出口。即使 Wi-Fi 下发了局域网 DNS，客户端也能保留这些站点的域名，由代理出口解析。断开连接时，这组临时解析规则自动释放。按需模式也覆盖 `Antigravity.app` 内的语言服务器和 `antigravity` / `codex` CLI。
 若 Google 底部显示本地地址并标注「来自您的设备」，需在 macOS 定位服务或 Chrome 网站权限中关闭对 `google.com` 的定位授权；若 Google 首页跳到香港，可在「连接详情」点击「打开 Google」，
 允许浏览器保存 Google 的地区偏好；搜索结果地区可在 Google 搜索设置中选择美国。
 
@@ -26,7 +26,7 @@ curl --fail --silent --show-error --location \
   | bash
 ```
 
-脚本会安装 sing-box 和 `minbot-proxy`，然后在终端提示用户名，并通过 macOS
+以上为已发布的命令行版本。要使用当前分支的内置规则，可在仓库根目录运行 `bash install-macos.sh install`。脚本会安装 sing-box 和 `minbot-proxy`，然后在终端提示用户名，并通过 macOS
 Keychain 提示录入密码。
 
 ```bash
@@ -79,7 +79,7 @@ history。公开规则下载不包含共享域名。
 示例（演示数据，不是当前机器的实测值）：
 
 ```text
-MinBot Proxy | 14:32:08
+Wayline | 14:32:08
 代理服务  运行中
 运行时长  02:18:36   PID 4281
 当前连接  18   代理 6 / 直连 12 / 其他 0
@@ -97,7 +97,7 @@ chatgpt.com:443                      12.0 KiB    640.0 KiB      28.4 MiB
 
 默认日志级别为 `warn`，不会再输出每条连接的 INFO 记录。
 
-交给 TUN 的 A/AAAA 查询由 FakeIP DNS 保留原始域名。按需模式下，匹配应用或 IP 规则的连接通过固定服务端公钥的 TLS HTTP 代理发送，出口可按域名解析多个地址；直连出站使用阿里公共 DNS DoH/443 解析。远程 IP 规则每 5 分钟刷新。
+交给 TUN 的 A/AAAA 查询由 FakeIP DNS 保留原始域名。按需模式下，匹配内置网站、应用或 IP 规则的连接通过固定服务端公钥的 TLS HTTP 代理发送，出口可按域名解析多个地址；直连出站使用阿里公共 DNS DoH/443 解析。远程 IP 规则每 5 分钟刷新。
 
 对于现代浏览器发出的 HTTPS/SVCB DNS 查询，客户端会统一返回空的成功响应，使其
 立即回退到 A/AAAA；既不会把不支持的查询类型送入 FakeIP，也不会因本地 DNS 对这类

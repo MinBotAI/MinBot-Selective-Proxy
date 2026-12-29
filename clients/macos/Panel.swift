@@ -710,7 +710,7 @@ private struct SettingsMenu: View {
                                     kSecAttrService as String: "ai.minbot.selective-proxy",
                                     kSecAttrAccount as String: username]
         let attrs: [String: Any] = [kSecValueData as String: Data(password.utf8),
-                                    kSecAttrLabel as String: "MinBot Selective Proxy"]
+                                    kSecAttrLabel as String: "Wayline"]
         var status = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
         if status == errSecItemNotFound {
             // The CLI reads this same login-keychain item with /usr/bin/security.
@@ -720,7 +720,7 @@ private struct SettingsMenu: View {
             status = SecTrustedApplicationCreateFromPath("/usr/bin/security", &reader)
             if status == errSecSuccess { status = SecTrustedApplicationCreateFromPath(nil, &creator) }
             if let reader, let creator, status == errSecSuccess {
-                status = SecAccessCreate("MinBot Selective Proxy" as CFString, [reader, creator] as CFArray, &access)
+                status = SecAccessCreate("Wayline" as CFString, [reader, creator] as CFArray, &access)
             }
             if let access, status == errSecSuccess {
                 var item = query.merging(attrs) { _, value in value }

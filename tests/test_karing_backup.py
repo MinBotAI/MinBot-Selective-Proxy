@@ -4,15 +4,18 @@ import json
 from pathlib import Path
 import zipfile
 
+import pytest
 
-def test_backup_update_preserves_accounts_settings_and_direct_rules():
+
+@pytest.mark.parametrize("group_name", ["Wayline", "MinBot 选择性代理"])
+def test_backup_update_preserves_accounts_settings_and_direct_rules(group_name):
     path = Path(__file__).parents[1] / "clients/karing/update_backup_rules.py"
     spec = importlib.util.spec_from_file_location("backup_update", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     routing = {"items": [{"groups": [
         {"name": "直连", "domain_suffix": ["feishu.cn"]},
-        {"name": "MinBot 选择性代理", "domain_suffix": ["youtube.com"]},
+        {"name": group_name, "domain_suffix": ["youtube.com"]},
     ]}], "rule_set_items": []}
     original = io.BytesIO()
     unchanged = {"karing_subscribe.json": b'{"account":"fixture"}',

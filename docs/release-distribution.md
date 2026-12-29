@@ -61,7 +61,7 @@ python3.12 -m venv dist/dmg-env
 source dist/dmg-env/bin/activate
 python -m pip install dmgbuild==2.0.0
 gh release download v1.5.8 -p MinBot-Selective-Proxy-1.3.4.dmg -D dist --skip-existing
-dmg=dist/updates/Wayline-1.4.0.dmg
+dmg=dist/updates/Wayline-1.4.1.dmg
 bash clients/macos/update-dmg.sh dist/MinBot-Selective-Proxy-1.3.4.dmg "$dmg"
 bash clients/macos/sign-feed.sh v1.5.9 "$dmg"
 python3 clients/macos/test-update.py

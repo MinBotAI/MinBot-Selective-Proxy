@@ -1866,7 +1866,7 @@ async def _send_proxy_auth_required(writer: asyncio.StreamWriter) -> None:
         "Proxy Authentication Required",
         b"Proxy authentication required\n",
         "text/plain",
-        extra_headers={"Proxy-Authenticate": 'Basic realm="Selective Proxy"'},
+        extra_headers={"Proxy-Authenticate": 'Basic realm="Wayline"'},
     )
 
 

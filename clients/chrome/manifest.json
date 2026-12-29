@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "MinBot Selective Proxy",
-  "version": "1.0.0",
-  "description": "Configure the MinBot PAC proxy, remember proxy credentials, and manage allowed domains.",
+  "name": "Wayline",
+  "version": "1.0.1",
+  "description": "Configure the Wayline PAC proxy, remember proxy credentials, and manage allowed domains.",
   "permissions": [
     "proxy",
     "storage",
@@ -21,7 +21,7 @@
     "128": "icon-128.png"
   },
   "action": {
-    "default_title": "MinBot Proxy",
+    "default_title": "Wayline",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icon-16.png",

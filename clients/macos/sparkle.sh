@@ -6,7 +6,7 @@ readonly sparkle_dir="$PWD/../../dist/Sparkle-$sparkle_version"
 readonly sparkle_account=ai.minbot.selective-proxy.panel
 readonly sparkle_pubkey='H1T3RJnLb/VPkPs+5tGtIUFeQWapPZXsT5wzBqPvJqI='
 readonly releases=https://github.com/MinBotAI/MinBot-Selective-Proxy/releases
-readonly mac_version=1.4.0 mac_build=10
+readonly mac_version=1.4.1 mac_build=11
 
 prepare_sparkle() (
   mkdir -p "$sparkle_dir"
@@ -31,6 +31,7 @@ embed_sparkle() {
   local dir="$1/Contents" plist="$1/Contents/Info.plist"
   local res="$dir/Resources"
   "$res/minbot-proxy" _print-template | /usr/bin/python3 -c 'import json,sys;c=json.load(sys.stdin);print(json.dumps(dict(port=c["outbounds"][0]["server_port"],node=c["outbounds"][0]["server"])))' > "$res/endpoint.json"
+  plutil -replace CFBundleExecutable -string Wayline "$plist"
   plutil -replace CFBundleName -string Wayline "$plist"
   plutil -replace CFBundleDisplayName -string Wayline "$plist"
   plutil -replace NSHumanReadableCopyright -string "© $(date +%Y) MinBot AI" "$plist"
