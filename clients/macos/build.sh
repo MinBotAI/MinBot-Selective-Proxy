@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 source ./sparkle.sh
 prepare_sparkle
-app="${1:-$HOME/Applications/Selective Proxy.app}"
+app="${1:-$HOME/Applications/Wayline.app}"
 contents="$app/Contents"
 res="$contents/Resources"
 mkdir -p "$contents/MacOS" "$res"
@@ -26,14 +26,13 @@ for size in 16 32 128 256 512; do
   done
 done
 iconutil -c icns "$iconset" -o "$res/Proxy.icns"
-"$res/minbot-proxy" _print-template | /usr/bin/python3 -c 'import json,sys;c=json.load(sys.stdin);print(json.dumps(dict(node=c["outbounds"][0]["server"])))' > "$res/endpoint.json"
 for action in selective global stop configure; do
   rm -f "$res/$action.command"
 done
 /usr/bin/python3 - "$contents/Info.plist" <<'PY'
 import plistlib,sys
 with open(sys.argv[1],"wb") as f:
-    plistlib.dump(dict(CFBundleIdentifier="ai.minbot.selective-proxy.panel",CFBundleName="Selective Proxy",CFBundleIconFile="Proxy.icns",CFBundleExecutable="SelectiveProxy",CFBundlePackageType="APPL"),f)
+    plistlib.dump(dict(CFBundleIdentifier="ai.minbot.selective-proxy.panel",CFBundleName="Wayline",CFBundleIconFile="Proxy.icns",CFBundleExecutable="SelectiveProxy",CFBundlePackageType="APPL"),f)
 PY
 embed_sparkle "$app"
 codesign --force --sign - "$app"

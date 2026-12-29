@@ -115,23 +115,35 @@ def test_macos_global_mode_allows_udp_direct_and_proxies_tcp() -> None:
     assert route["final"] == "minbot-egress"
 
 
-def test_macos_selective_google_search_is_independent_of_public_feed() -> None:
+def test_macos_selective_builtin_sites_are_independent_of_public_feed() -> None:
     installer = Path(__file__).resolve().parents[1] / "install-macos.sh"
     route = json.loads(subprocess.check_output(
         ["bash", str(installer), "_print-template", "selective"]
     ))["route"]
-    search = next(s for s in route["rule_set"] if s["tag"] == "google-search")
-    assert search["type"] == "inline"
-    assert search["rules"] == [{"domain": [
-        "google.com", "www.google.com", "google.com.hk", "www.google.com.hk",
-        "google.com.sg", "www.google.com.sg", "www.gstatic.com", "ssl.gstatic.com",
-    ]}]
+    web_set = next(s for s in route["rule_set"] if s["tag"] == "builtin-web")
+    assert web_set["type"] == "inline"
+    suffixes = tuple(web_set["rules"][0]["domain_suffix"])
+    for host in (
+        "google.com", "www.google.com.hk", "www.google.com.sg", "www.google.co.jp",
+        "www.google.co.uk", "accounts.google.com", "mail.google.com", "docs.google.com",
+        "drive.google.com", "calendar.google.com", "maps.google.com", "gemini.google.com",
+        "aistudio.google.com", "notebooklm.google", "notebook.google",
+        "www.googleapis.com", "ssl.gstatic.com",
+        "lh3.googleusercontent.com", "www.youtube.com", "i.ytimg.com", "rr1.googlevideo.com",
+        "dash.cloudflare.com", "api.cloudflare.com", "challenges.cloudflare.com",
+        "brighthorizons.com", "bhlogin.brighthorizons.com", "my.brighthorizons.com",
+        "brighthorizons.my.site.com", "www.brighthorizons.co.uk",
+    ):
+        assert domain_is_allowed(host, suffixes), host
+    for host in ("notgoogle.com", "google.com.example.org", "example.com", "feishu.cn", "other.my.site.com", "cdnjs.cloudflare.com"):
+        assert not domain_is_allowed(host, suffixes)
+    assert set(suffixes) <= scoped_dns_domains(installer)
     rules = route["rules"]
     sniff = next(i for i, rule in enumerate(rules) if rule["action"] == "sniff")
-    quic = rules.index({"network": "udp", "port": 443, "rule_set": "google-search",
+    quic = rules.index({"network": "udp", "port": 443, "rule_set": "builtin-web",
                         "action": "reject", "no_drop": True})
     udp_direct = rules.index({"network": "udp", "action": "route", "outbound": "direct"})
-    web = rules.index({"network": "tcp", "port": [80, 443], "rule_set": "google-search",
+    web = rules.index({"network": "tcp", "port": [80, 443], "rule_set": "builtin-web",
                        "action": "route", "outbound": "minbot-egress"})
     assert sniff < quic < udp_direct < web
     assert route["final"] == "direct"
@@ -321,12 +333,16 @@ def test_macos_installer_supports_launchd_background_service() -> None:
     assert 'install -m 0600 -o root -g wheel' in installer
 
 
+def scoped_dns_domains(installer: Path) -> set[str]:
+    commands = subprocess.check_output(["bash", str(installer), "_print-dns-template"], text=True)
+    line = next(line for line in commands.splitlines() if line.startswith("d.add SupplementalMatchDomains * "))
+    return set(line.split()[3:])
+
+
 def test_macos_scoped_dns_uses_tun_and_releases_with_proxy() -> None:
     installer = Path(__file__).resolve().parents[1] / "install-macos.sh"
-    script = installer.read_text()
-    dns_commands = script.split("<<'SCOPED_DNS'\n", 1)[1].split("\nSCOPED_DNS", 1)[0]
-    domains = next(line for line in dns_commands.splitlines()
-                   if line.startswith("d.add SupplementalMatchDomains * ")).split()[3:]
+    dns_commands = subprocess.check_output(["bash", str(installer), "_print-dns-template"], text=True)
+    domains = scoped_dns_domains(installer)
     assert {"openai.com", "chatgpt.com", "googleapis.com", "youtube.com", "googlevideo.com",
             "ytimg.com", "instagram.com", "cdninstagram.com", "antigravity.google",
             "antigravity-unleash.goog", "google.dev", "ai.dev", "dns.google", "pki.goog",

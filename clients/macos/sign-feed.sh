@@ -13,7 +13,7 @@ if [[ "$("$tools/generate_keys" --account "$sparkle_account" -p)" != "$sparkle_p
   echo 'The release signing key is missing from this login Keychain.' >&2
   exit 1
 fi
-name="MinBot-Selective-Proxy-$mac_version.dmg"
+name="Wayline-$mac_version.dmg"
 [[ -f "$archive" && "${archive##*/}" == "$name" ]]
 work="$(mktemp -d)"
 trap 'rm -f "$work/$name" "$work/appcast.xml"; rmdir "$work"' EXIT

@@ -131,6 +131,20 @@ print(json.dumps(c))'
   fi
 }
 
+# Public rule exports intentionally omit domains. Keep web routing, QUIC
+# fallback and macOS DNS in sync without fetching the private admin list.
+readonly BUILTIN_WEB_DOMAINS=(
+  google.com google.com.hk google.com.sg google.co.jp google.co.uk google.com.tw
+  googleapis.com gstatic.com googleusercontent.com ggpht.com
+  gmail.com googlemail.com googledrive.com
+  google.dev ai.google deepmind.google labs.google notebooklm.google notebook.google
+  about.google blog.google safety.google photos.google
+  antigravity.google antigravity-unleash.goog ai.dev dns.google pki.goog g.co goo.gl
+  youtube.com youtu.be youtube-nocookie.com googlevideo.com ytimg.com
+  dash.cloudflare.com api.cloudflare.com challenges.cloudflare.com
+  brighthorizons.com brighthorizons.co.uk brighthorizons.my.site.com
+)
+
 emit_selective_config() {
   cat <<'JSON'
 {
@@ -249,7 +263,7 @@ emit_selective_config() {
       {
         "network": "udp",
         "port": 443,
-        "rule_set": "google-search",
+        "rule_set": "builtin-web",
         "action": "reject",
         "no_drop": true
       },
@@ -301,7 +315,7 @@ emit_selective_config() {
       {
         "network": "tcp",
         "port": [80, 443],
-        "rule_set": "google-search",
+        "rule_set": "builtin-web",
         "action": "route",
         "outbound": "minbot-egress"
       },
@@ -334,14 +348,17 @@ emit_selective_config() {
       },
       {
         "type": "inline",
-        "tag": "google-search",
+        "tag": "builtin-web",
         "rules": [
           {
-            "domain": [
-              "google.com", "www.google.com",
-              "google.com.hk", "www.google.com.hk",
-              "google.com.sg", "www.google.com.sg",
-              "www.gstatic.com", "ssl.gstatic.com"
+            "domain_suffix": [
+JSON
+  local separator="" domain
+  for domain in "${BUILTIN_WEB_DOMAINS[@]}"; do
+    printf '%s"%s"' "$separator" "$domain"
+    separator=","
+  done
+  cat <<'JSON'
             ]
           }
         ]
@@ -658,17 +675,21 @@ check_config() {
   echo "Configuration is valid."
 }
 
+emit_scoped_dns() {
+  cat <<SCOPED_DNS
+d.init
+d.add ServerAddresses * 172.19.0.2
+d.add SupplementalMatchDomains * openai.com chatgpt.com oaistatic.com oaistatsig.com oaiusercontent.com instagram.com cdninstagram.com fbcdn.net run.app ${BUILTIN_WEB_DOMAINS[*]}
+d.add SupplementalMatchDomainsNoSearch # 1
+add State:/Network/Service/ai.minbot.selective-proxy/DNS temporary
+SCOPED_DNS
+}
+
 # scutil owns a temporary dynamic-store entry. The pipe's write end is inherited
 # by sing-box, so even an unexpected exit releases the supplemental resolver.
 run_with_scoped_dns() {
   exec 3> >(/usr/sbin/scutil)
-  cat >&3 <<'SCOPED_DNS'
-d.init
-d.add ServerAddresses * 172.19.0.2
-d.add SupplementalMatchDomains * openai.com chatgpt.com oaistatic.com oaistatsig.com oaiusercontent.com google.com google.com.hk google.com.sg googleapis.com gstatic.com googleusercontent.com ggpht.com youtube.com youtu.be youtube-nocookie.com googlevideo.com ytimg.com instagram.com cdninstagram.com fbcdn.net antigravity.google antigravity-unleash.goog ai.google deepmind.google labs.google google.dev ai.dev dns.google pki.goog run.app g.co goo.gl
-d.add SupplementalMatchDomainsNoSearch # 1
-add State:/Network/Service/ai.minbot.selective-proxy/DNS temporary
-SCOPED_DNS
+  emit_scoped_dns >&3
   exec "$1" run -c "$2"
 }
 
@@ -1133,6 +1154,9 @@ case "${1:-install}" in
     ;;
   _print-template)
     emit_sing_box_config
+    ;;
+  _print-dns-template)
+    emit_scoped_dns
     ;;
   _print-launchd-template)
     emit_launchd_plist "/opt/homebrew/bin/sing-box"

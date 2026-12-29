@@ -6,7 +6,7 @@ readonly sparkle_dir="$PWD/../../dist/Sparkle-$sparkle_version"
 readonly sparkle_account=ai.minbot.selective-proxy.panel
 readonly sparkle_pubkey='H1T3RJnLb/VPkPs+5tGtIUFeQWapPZXsT5wzBqPvJqI='
 readonly releases=https://github.com/MinBotAI/MinBot-Selective-Proxy/releases
-readonly mac_version=1.3.4 mac_build=9
+readonly mac_version=1.4.0 mac_build=10
 
 prepare_sparkle() (
   mkdir -p "$sparkle_dir"
@@ -24,11 +24,16 @@ prepare_sparkle() (
 compile_panel() {
   swiftc -target "$1-apple-macos13.0" -O -parse-as-library \
     -F "$sparkle_dir" -framework Sparkle -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' \
-    Panel.swift snapshot.swift Updates.swift -o "$2"
+    Panel.swift Dashboard.swift WaylineLogo.swift snapshot.swift Updates.swift -o "$2"
 }
 
 embed_sparkle() {
   local dir="$1/Contents" plist="$1/Contents/Info.plist"
+  local res="$dir/Resources"
+  "$res/minbot-proxy" _print-template | /usr/bin/python3 -c 'import json,sys;c=json.load(sys.stdin);print(json.dumps(dict(port=c["outbounds"][0]["server_port"],node=c["outbounds"][0]["server"])))' > "$res/endpoint.json"
+  plutil -replace CFBundleName -string Wayline "$plist"
+  plutil -replace CFBundleDisplayName -string Wayline "$plist"
+  plutil -replace NSHumanReadableCopyright -string "© $(date +%Y) MinBot AI" "$plist"
   mkdir -p "$dir/Frameworks"
   ditto "$sparkle_dir/Sparkle.framework" "$dir/Frameworks/Sparkle.framework"
   install -m 644 "$sparkle_dir/LICENSE" "$dir/Resources/Sparkle-LICENSE"

@@ -53,13 +53,17 @@ https://raw.githubusercontent.com/MinBotAI/MinBot-Selective-Proxy/<tag>/install-
 
 1. 在 `clients/macos/sparkle.sh` 同时递增 `mac_version` 和 `mac_build`。Sparkle 按整数构建号比较版本。
 2. 在签名 Mac 的登录钥匙串中保留专用密钥，账号名为 `ai.minbot.selective-proxy.panel`。不要把私钥写进仓库、脚本或发布附件。首次使用签名工具可能需要批准钥匙串访问。密钥丢失时旧客户端无法验证新密钥，需重新分发手动安装包。
-3. 运行以下命令（示例使用 Git 标签 v1.5.8）。将校验通过的 1.3.1 基础镜像放在 dist 下，保留原有的双架构内核和安装布局。
+3. 运行以下命令（示例使用 Git 标签 v1.5.9）。脚本核验 1.3.4 基础镜像的 SHA-256，保留双架构内核和许可证，为 Wayline 重新生成安装窗口。
 
 ```bash
 mkdir -p dist/updates
-dmg=dist/updates/MinBot-Selective-Proxy-1.3.4.dmg
-bash clients/macos/update-dmg.sh dist/MinBot-Selective-Proxy-1.3.1.dmg "$dmg"
-bash clients/macos/sign-feed.sh v1.5.8 "$dmg"
+python3.12 -m venv dist/dmg-env
+source dist/dmg-env/bin/activate
+python -m pip install dmgbuild==2.0.0
+gh release download v1.5.8 -p MinBot-Selective-Proxy-1.3.4.dmg -D dist --skip-existing
+dmg=dist/updates/Wayline-1.4.0.dmg
+bash clients/macos/update-dmg.sh dist/MinBot-Selective-Proxy-1.3.4.dmg "$dmg"
+bash clients/macos/sign-feed.sh v1.5.9 "$dmg"
 python3 clients/macos/test-update.py
 ```
 

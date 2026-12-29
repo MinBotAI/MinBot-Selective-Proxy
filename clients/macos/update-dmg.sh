@@ -1,7 +1,7 @@
 #!/bin/bash
-# Preserve the universal Feishu distribution's bundled runtime, licenses and Finder layout.
+# Reuse the verified universal runtime and licenses. Rebuild Finder layout for Wayline.
 set -euo pipefail
-base="${1:?Path to the verified Feishu 1.3.1 DMG}"
+base="${1:?Path to the verified v1.5.8 Mac 1.3.4 DMG}"
 output="${2:?Path for the new DMG}"
 [[ "$base" == /* ]] || base="$PWD/$base"
 [[ "$output" == /* ]] || output="$PWD/$output"
@@ -9,22 +9,23 @@ output="${2:?Path for the new DMG}"
 cd "$(dirname "$0")"
 source ./sparkle.sh
 prepare_sparkle
-[[ "$(shasum -a 256 "$base" | awk '{print $1}')" == 8cd1a24596edda52a95089fe9fb48e0262601ab75b73b57c8eed7db80f45fb07 ]]
+[[ "$(shasum -a 256 "$base" | awk '{print $1}')" == 3be4b74781c719c3a71fea9e7de364e124b6a1e539a78b5b62232e7152c237c5 ]]
+command -v dmgbuild >/dev/null
 tmp="$(mktemp -d)"
 mount="$tmp/mount"
 mkdir "$mount"
 cleanup() {
   if [[ -d "$mount/Selective Proxy.app" ]]; then hdiutil detach "$mount" || return 1; fi
-  rm -f "$tmp"/{disk.dmg,panel-arm64,panel-x86_64}
-  rmdir "$mount" "$tmp"
+  rm -rf "$tmp"
 }
 trap cleanup EXIT
 for arch in arm64 x86_64; do
   compile_panel "$arch" "$tmp/panel-$arch"
 done
-hdiutil convert "$base" -format UDRW -o "$tmp/disk.dmg"
-hdiutil attach -nobrowse -mountpoint "$mount" "$tmp/disk.dmg"
-app="$mount/Selective Proxy.app"
+hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$base"
+app="$tmp/Wayline.app"
+ditto "$mount/Selective Proxy.app" "$app"
+hdiutil detach "$mount"
 contents="$app/Contents"
 bin="$contents/MacOS"
 res="$contents/Resources"
@@ -40,7 +41,17 @@ embed_sparkle "$app"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict --all-architectures "$app"
 for mode in global selective; do "$bin/sing-box" check -c "$res/$mode.json"; done
-hdiutil detach "$mount"
-hdiutil convert "$tmp/disk.dmg" -format UDZO -o "$output"
+swift dmg-background.swift "$tmp/background.png"
+cat > "$tmp/layout.py" <<'PYTHON'
+files = [defines["app"]]
+symlinks = {"Applications": "/Applications"}
+icon = defines["app"] + "/Contents/Resources/Proxy.icns"
+background = defines["background"]
+window_rect = ((160, 160), (600, 316))
+icon_size = 104
+icon_locations = {"Wayline.app": (145, 150), "Applications": (455, 150)}
+format = "UDZO"
+PYTHON
+dmgbuild -s "$tmp/layout.py" -Dapp="$app" -Dbackground="$tmp/background.png" Wayline "$output"
 hdiutil verify "$output"
 shasum -a 256 "$output"
