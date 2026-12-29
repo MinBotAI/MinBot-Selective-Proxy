@@ -725,6 +725,18 @@ class SelectiveProxyServer:
         if method == "GET" and path == "/healthz":
             await _send_response(writer, 200, "OK", b'{"status":"ok"}\n', "application/json")
             return
+        if path == "/api/routing":
+            # Read-only data plane. Never challenge for credentials over plain HTTP,
+            # accept proxy auth as API auth, or enable cross-origin reads here.
+            if writer.get_extra_info("ssl_object") is None:
+                await _send_error(writer, 403, "Forbidden")
+            elif method != "GET":
+                await _send_error(writer, 405, "Method Not Allowed")
+            elif _basic_user(headers.get("authorization", ""), self.config) is None:
+                await _send_error(writer, 401, "Unauthorized")
+            else:
+                await self._serve_rules("/domains.list", headers, writer, self.allowlist.domains)
+            return
         # Older clients use these unauthenticated exports for both display and routing.
         if method == "GET" and path in {"/proxy.pac", "/wpad.dat", "/domains.list", "/domains.sing-box.json"}:
             domains = self.allowlist.domains if _admin_authorized(headers, self.config) else ()

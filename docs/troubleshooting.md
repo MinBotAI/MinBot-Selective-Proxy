@@ -8,6 +8,12 @@
 4. 运行 `minbot-proxy check` 检查本地 sing-box 配置。
 5. 确认没有同时开启 Chrome 扩展、系统 PAC 和 TUN 客户端。
 
+## 列表里已有网站，浏览器仍提示连接重置
+
+先确认正在运行 Wayline 1.4.3 或 CLI 1.5.10 及以上版本。首次升级后断开再连接，按提示授权后台服务。检查 `scutil --dns` 中该根域名的解析器是否为 `172.19.0.2`。修改列表后等一分钟再发起新连接。旧连接、浏览器自带的加密 DNS 或其他 VPN 可能影响结果。
+
+公开的 `/domains.sing-box.json` 不提供共享域名。查看 `minbot-proxy logs` 中的同步错误。断网时沿用最近一次有效快照。如果首次同步失败，仅内置规则和默认 IP 段可用。请勿分享配置文件、口令或完整分流列表。
+
 ## 反复提示账号密码
 
 - Chrome：确认扩展启用，代理地址与当前 Public TCP 一致，并重新保存账号。
@@ -16,7 +22,7 @@
 
 若 `enable` 后日志出现 `initialize cache-file: open cache.db: read-only file system`，升级
 到 v1.4.0 后重新执行 `minbot-proxy enable`。该版本关闭磁盘 cache-file，并在停止旧服务
-后删除遗留的 `cache.db`、WAL 和 SHM 文件；远程规则仍按 5 分钟周期在内存中更新。
+后删除遗留的 `cache.db`、WAL 和 SHM 文件。
 执行前先用 `minbot-proxy version` 确认实际安装的是 v1.4.0；`git pull` 本身不会更新
 Homebrew bin 中的命令。新版会在 bootstrap 前恢复 launchd 启用状态并清空历史日志。
 

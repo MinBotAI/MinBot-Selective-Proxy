@@ -294,9 +294,9 @@ def test_macos_tun_template_preserves_allowlisted_domains_for_http_proxy() -> No
             "2HGoXxSoaE3HNrzMSMQclnrhQHss0+3ZDa9Axhcfdt8="
         ],
     }
-    assert config["route"]["rule_set"][0]["url"] == (
-        "http://142.11.254.133:31456/domains.sing-box.json"
-    )
+    assert config["route"]["rule_set"][0] == {
+        "type": "inline", "tag": "minbot-domains", "rules": [{"ip_cidr": list(DEFAULT_PROXY_IP_CIDRS)}],
+    }
     assert "cache_file" not in config["experimental"]
     assert config["experimental"]["clash_api"]["external_controller"] == "127.0.0.1:19090"
     assert config["experimental"]["clash_api"]["secret"]
@@ -381,7 +381,7 @@ def test_macos_installer_reports_its_version() -> None:
         text=True,
     )
 
-    assert result.stdout.strip() == "minbot-proxy 1.5.9"
+    assert result.stdout.strip() == "minbot-proxy 1.5.10"
 
 
 def test_tls_certificate_and_key_must_be_configured_together(monkeypatch) -> None:
@@ -1065,3 +1065,47 @@ async def test_public_connection_does_not_wait_for_unreachable_first_address(
     )
 
     assert connection is expected
+
+
+@pytest.mark.asyncio
+async def test_routing_feed_requires_tls_and_login_and_tracks_edits(tmp_path):
+    proxy = SelectiveProxyServer(ProxyConfig(
+        username="guest", password="test", additional_users=(("LQQ", "admin"),),
+        domains=("example.org",), domains_state_path=str(tmp_path / "domains.json"),
+    ))
+
+    class Output:
+        def __init__(self, tls):
+            self.tls = tls
+            self.data = b""
+
+        def get_extra_info(self, key):
+            assert key == "ssl_object"
+            return self if self.tls else None
+
+        def write(self, data):
+            self.data += data
+
+        async def drain(self):
+            pass
+
+    async def get(account="guest:test", tls=True, method="GET", header="authorization"):
+        writer = Output(tls)
+        auth = "Basic " + base64.b64encode(account.encode()).decode()
+        await proxy._serve_direct(method, "/api/routing", {header: auth}, None, writer)
+        return writer.data
+
+    for denied, code in (
+        (await get(tls=False), 403), (await get("bad:test"), 401),
+        (await get(header="proxy-authorization"), 401), (await get(method="POST"), 405),
+        (await get(method="DELETE"), 405),
+    ):
+        assert denied.startswith(f"HTTP/1.1 {code} ".encode()) and b"example.org" not in denied
+    for user in ("guest:test", "LQQ:admin"):
+        data = await get(user)
+        assert b"Cache-Control: no-store" in data and b"Access-Control-Allow-Origin" not in data
+        assert data.endswith(b"\r\n\r\n.example.org\n")
+    await proxy.allowlist.add("new.test")
+    assert (await get()).endswith(b".example.org\n.new.test\n")
+    await proxy.allowlist.remove("example.org")
+    assert (await get()).endswith(b"\r\n\r\n.new.test\n")

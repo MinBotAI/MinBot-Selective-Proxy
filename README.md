@@ -1,6 +1,6 @@
 # Wayline
 
-MinBot AI 的代理客户端和服务端。macOS 按需模式代理内置网站、指定应用和 IP，其他流量保持直连。Codex、ChatGPT 和 Antigravity 的公网 TCP 连接统一走代理。通过认证后，服务端允许任意公网目标和
+MinBot AI 的代理客户端和服务端。macOS 按需模式代理共享网站、内置网站、指定应用和 IP，其他流量保持直连。Codex、ChatGPT 和 Antigravity 的公网 TCP 连接统一走代理。通过认证后，服务端允许任意公网目标和
 TCP 端口，但始终拒绝私网、回环、链路本地和保留地址。TLS 链路固定服务端公钥。
 
 本仓库包含：
@@ -17,22 +17,21 @@ TCP 端口，但始终拒绝私网、回环、链路本地和保留地址。TLS 
 
 ### 网站管理权限
 
-仅代理账号 `LQQ` 和 `michelle` 可以查看和修改共享网站列表，账号区分大小写。
-Mac 1.3.0 通过固定公钥的 TLS 接口验证权限后才显示管理入口。请先更新服务端。
-旧面板匿名读取时列表为空，普通账号不能提交添加或删除。
-公开规则不含域名，所有版本的 Mac 和使用公开 PAC 的客户端都不再按共享域名自动分流。
+Wayline 1.4.3 和 Mac CLI 1.5.10 起，所有已登录账号都能同步共享分流规则。只有 `LQQ` 和 `michelle` 可以打开网站管理、添加或移除域名。普通账号的面板隐藏列表和数量，但同步的只读规则包含域名。匿名下载和公开 PAC 不提供域名。
+
+**升级后请断开再连接一次，按系统提示授权。** 旧版后台服务会继续使用原来的分流方式，直到重新连接。之后，后台服务每分钟检查一次更新。列表变化会同时更新分流和系统 DNS，无需重启。同步失败时继续使用最近一次有效规则。
 Wayline 的按需模式内置 Google 搜索、账号、Gmail、Drive、Gemini、YouTube、Wikipedia、Reddit、Cloudflare 控制台和 Bright Horizons 等常用服务的网页规则。需要代理所有公网 TCP 时，请开启「全局模式」。
 
 ### macOS 图形客户端
 
-[下载 Wayline 1.4.2](https://github.com/MinBotAI/MinBot-Selective-Proxy/releases/download/v1.5.9/Wayline-1.4.2.dmg)（macOS 13 及以上，Apple 芯片和 Intel 芯片）。
+[下载 Wayline 1.4.3](https://github.com/MinBotAI/MinBot-Selective-Proxy/releases/download/v1.5.10/Wayline-1.4.3.dmg)（macOS 13 及以上，Apple 芯片和 Intel 芯片）。
 
 **1.4.1 及更早版本需手动升级一次。** 退出旧版，打开安装包，将 Wayline 拖入「应用程序」并替换已有版本。打开 Wayline 后重新连接，按提示授权以更新分流规则。
 
 从 1.4.2 版起，已启用自动更新的客户端会在启动时和运行期间每 6 小时检查更新。新版本会在后台下载，待面板空闲并切到后台后自动安装和重启。也可以从应用菜单选择「检查更新…」。
 
 **首次从源码安装**需要 macOS 13 或更高版本、Xcode 命令行工具和 Homebrew。
-缺少命令行工具时，可运行 `xcode-select --install`，等待安装完成。使用 Wayline 1.4.2 源码，在包含 `README.md` 的仓库根目录运行以下命令。首次连接时，客户端会通过 Homebrew 安装缺少的 sing-box。
+缺少命令行工具时，可运行 `xcode-select --install`，等待安装完成。使用 Wayline 1.4.3 源码，在包含 `README.md` 的仓库根目录运行以下命令。首次连接时，客户端会通过 Homebrew 安装缺少的 sing-box。
 
 ```bash
 bash clients/macos/build.sh
@@ -49,7 +48,7 @@ open "$HOME/Applications/Wayline.app"
 
 Wayline 每 250 毫秒读取一次流量，以最近三次采样间隔计算网速。后台服务状态每两秒刷新一次。蓝色实线表示下载，紫色虚线表示上传。将指针移到曲线上可查看最近一分钟的速率。累计值来自当前隧道接口。节点 TCP 连接数统计本机到节点端口的已建立连接，空闲时可以为零。「已连接」表示本地进程和接口已就绪，无法保证目标网站可用。
 
-内置网页规则和系统分流 DNS 共用一份域名清单，不依赖共享网站列表。点击「连接详情」里的「打开 Google」可验证访问。TUN 上传和下载速度包含直连流量。
+首次同步前，内置网页规则仍然生效。点击「连接详情」里的「打开 Google」可验证访问。TUN 上传和下载速度包含直连流量。
 
 ### macOS 命令行客户端
 

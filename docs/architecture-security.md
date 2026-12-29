@@ -2,7 +2,7 @@
 
 ## 请求路径
 
-1. 公开 PAC 默认直连，匿名 sing-box 规则只包含 IP 段；
+1. Wayline 通过固定公钥的 TLS 接口同步共享后缀，后台服务同时更新 sing-box 本地规则和临时 DNS。公开 PAC 默认直连，匿名 sing-box 规则只包含 IP 段。
    Codex/ChatGPT 桌面进程的 TCP 连接直接进入代理，大陆飞书域名和精确的 Apple App
    Attest 端点优先直连。
 2. 代理请求必须通过 Basic Proxy Authentication，并通过固定公钥的 TLS 入口传输。
@@ -31,13 +31,14 @@ allowlist 现在是客户端分流和 PAC 管理机制，不是服务端授权�
 
 需要账号认证：
 
+- `GET /api/routing` 仅接受 TLS 上的账号认证，所有有效账号均可读取分流后缀。
 - `GET /api/domains`
 - `POST /api/domains`
 - `DELETE /api/domains/{domain}`
 
-仅通过认证的 `LQQ` 和 `michelle` 可以读取完整规则或写入。其他有效账号读取 API
+仅通过认证的 `LQQ` 和 `michelle` 可以读取管理列表或写入。其他有效账号读取管理 API
 得到空数组和 `can_manage=false`，写入返回 403。未认证的 API 请求返回 401。
-公开导出不含域名，所有规则响应都禁止缓存。历史下载和静态配置不会自动清除。
+公开导出不含域名。只读分流接口不开放 CORS，域名对已登录用户可见。HTTP 响应禁止中间缓存。Mac 后台服务在仅 root 可访问的目录保存已校验的最近一次分流快照，供离线启动使用。历史下载和静态配置不会自动清除。
 
 ## 凭据
 

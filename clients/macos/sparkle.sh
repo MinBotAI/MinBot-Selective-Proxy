@@ -8,7 +8,7 @@ readonly sparkle_account=ai.minbot.wayline.sparkle
 readonly sparkle_feed=wayline.xml
 readonly sparkle_pubkey='M4bVbV//AQv5bXP4dz2ehPsBigWPY89AlTMDtpMUY4Q='
 readonly releases=https://github.com/MinBotAI/MinBot-Selective-Proxy/releases
-readonly mac_version=1.4.2 mac_build=12
+readonly mac_version=1.4.3 mac_build=13
 
 prepare_sparkle() (
   mkdir -p "$sparkle_dir"

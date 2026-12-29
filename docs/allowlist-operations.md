@@ -2,7 +2,7 @@
 
 ## 日常操作
 
-使用 Mac 1.3.0 登录 `LQQ` 或 `michelle` 后可查看完整域名列表，可新增或移除根域名。输入
+使用 Wayline 1.4.3 登录 `LQQ` 或 `michelle` 后可查看完整域名列表，可新增或移除根域名。输入
 `example.com` 即可，不要输入 `https://`、端口、路径或通配符。
 
 已在 macOS CLI 登录时，也可以直接动态增加根域名：
@@ -14,7 +14,9 @@ minbot-proxy add-domain example.com
 命令复用本地用户名文件和 Keychain 密码，通过固定公钥校验的 TLS 入口调用管理 API。
 密码不会写入 shell history。公开下载不含任何共享域名。
 
-规则入口：
+Wayline 1.4.3 和 CLI 1.5.10 通过 `GET /api/routing` 同步只读后缀。此接口需要 TLS 和有效账号，普通账号也能读取规则，但不能管理。管理操作更新同一份持久化列表，客户端每分钟同步，热加载仅影响新连接。删除共享后缀不会移除内置站点、应用规则或仍匹配的父域名。
+
+旧版导出入口如下。
 
 - PAC：`/proxy.pac`
 - 文本规则：`/domains.list`

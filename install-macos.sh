@@ -5,7 +5,7 @@
 set -euo pipefail
 
 readonly SCRIPT_REPOSITORY="${MINBOT_PROXY_GIT_URL:-https://github.com/MinBotAI/MinBot-Selective-Proxy.git}"
-readonly VERSION="1.5.9"
+readonly VERSION="1.5.10"
 ROUTING_MODE=selective
 readonly KEYCHAIN_SERVICE="ai.minbot.selective-proxy"
 readonly MANAGEMENT_API_URL="https://minbot-egress.local:31528/api/domains"
@@ -132,8 +132,7 @@ print(json.dumps(c))'
   fi
 }
 
-# Public rule exports intentionally omit domains. Keep web routing, QUIC
-# fallback and macOS DNS in sync without fetching the private admin list.
+# Offline defaults. The running daemon also tracks the authenticated shared feed.
 readonly BUILTIN_WEB_DOMAINS=(
   google.com google.com.hk google.com.sg google.co.jp google.co.uk google.com.tw
   googleapis.com gstatic.com googleusercontent.com ggpht.com
@@ -343,11 +342,9 @@ emit_selective_config() {
     "final": "direct",
     "rule_set": [
       {
-        "type": "remote",
+        "type": "inline",
         "tag": "minbot-domains",
-        "format": "source",
-        "url": "http://142.11.254.133:31456/domains.sing-box.json",
-        "update_interval": "5m"
+        "rules": [{"ip_cidr": ["157.240.0.0/16"]}]
       },
       {
         "type": "inline",
@@ -688,12 +685,121 @@ add State:/Network/Service/ai.minbot.selective-proxy/DNS temporary
 SCOPED_DNS
 }
 
-# scutil owns a temporary dynamic-store entry. The pipe's write end is inherited
-# by sing-box, so even an unexpected exit releases the supplemental resolver.
+# Only domain suffixes cross the network. Never accept an entire sing-box
+# configuration or scutil commands, even from the authenticated endpoint.
+compile_routing() {
+  LC_ALL=C /usr/bin/awk '
+    BEGIN { print "{\"version\":3,\"rules\":[{\"ip_cidr\":[\"157.240.0.0/16\"]},{\"domain_suffix\":[" }
+    {
+      if (NR > 4096 || length($0) > 254 || !/^\.[a-z0-9.-]+$/) exit 1
+      domain = substr($0, 2)
+      n = split(domain, labels, ".")
+      if (n < 2 || labels[n] !~ /[a-z]/) exit 1
+      for (i = 1; i <= n; i++)
+        if (!length(labels[i]) || length(labels[i]) > 63 || labels[i] ~ /^-|-$/) exit 1
+      print (NR == 1 ? "" : ",") "\"" domain "\""
+    }
+    END { if (!NR) exit 1; print "]}]}" }
+  '
+}
+
+download_routing() {
+  local auth
+  auth="$({
+    /usr/bin/plutil -extract outbounds.0.username raw -n "$1" || exit 1
+    printf ':'
+    /usr/bin/plutil -extract outbounds.0.password raw -n "$1" || exit 1
+  } | /usr/bin/base64 | /usr/bin/tr -d '\r\n')" || return 1
+  printf 'header = "Authorization: Basic %s"\n' "$auth" |
+    /usr/bin/curl -q --config - --silent --fail --proto '=https' --noproxy '*' \
+      --connect-timeout 4 --max-time 8 --max-filesize 1048576 --insecure \
+      --resolve "$MANAGEMENT_API_RESOLVE" --pinnedpubkey "$MANAGEMENT_API_PUBLIC_KEY" \
+      "${MANAGEMENT_API_URL%/domains}/routing"
+}
+
+refresh_routing() {
+  local config="$1" file="$2" tmp
+  tmp="$(mktemp "$file.XXXXXXXX")" || return 1
+  if ! download_routing "$config" | compile_routing > "$tmp"; then
+    /bin/rm "$tmp"
+    echo "Wayline: 共享规则同步失败，保留上次可用的规则。" >&2
+    return 1
+  fi
+  if /usr/bin/cmp -s "$tmp" "$file"; then
+    /bin/rm "$tmp"
+    return 2
+  fi
+  # sing-box watches the file. Only complete snapshots become visible.
+  /bin/mv -f "$tmp" "$file"
+}
+
+# scutil limits the number of arguments per command. Keep each chunk short
+# and own all temporary DNS entries through one pipe for the life of the TUN.
+emit_shared_dns() {
+  LC_ALL=C /usr/bin/awk -v old="$2" '
+    function flush(  key) {
+      if (!count) return
+      key = "State:/Network/Service/ai.minbot.selective-proxy.shared-" ++batch "/DNS"
+      print "d.init"
+      print "d.add ServerAddresses * 172.19.0.2"
+      print "d.add SupplementalMatchDomains *" line
+      print "d.add SupplementalMatchDomainsNoSearch # 1"
+      if (batch <= old) print "remove " key
+      print "add " key " temporary"
+      count = 0
+      line = ""
+    }
+    /^,?"[a-z0-9.-]+"$/ {
+      gsub(/[",]/, "")
+      if (count >= 48 || length(line) + length($0) > 900) flush()
+      line = line " " $0
+      count++
+    }
+    END {
+      flush()
+      for (i = batch + 1; i <= old; i++)
+        print "remove State:/Network/Service/ai.minbot.selective-proxy.shared-" i "/DNS"
+    }
+  ' "$1"
+}
+
+watch_routing() {
+  local parent="$1" config="$2" file="$3" batches=0 commands
+  emit_scoped_dns
+  while kill -0 "$parent" 2>/dev/null; do
+    if [[ -s "$file" ]]; then
+      commands="$(emit_shared_dns "$file" "$batches")"
+      printf '%s\n' "$commands"
+      batches="$(grep -c '^add ' <<< "$commands" || true)"
+    fi
+    while :; do
+      # The core holds the write end. EOF releases the DNS session immediately.
+      IFS= read -r -t 60 _ || true
+      kill -0 "$parent" 2>/dev/null || return 0
+      if refresh_routing "$config" "$file"; then break; fi
+    done
+  done
+}
+
 run_with_scoped_dns() {
-  exec 3> >(/usr/sbin/scutil)
-  emit_scoped_dns >&3
-  exec "$1" run -c "$2"
+  local core="$1" config="$2" file="$DAEMON_DIR/routing.json"
+  umask 077
+  # Bootstrap once before the first connection. Reconnects use the last good
+  # snapshot and refresh in the background, even when the GUI is closed.
+  if [[ ! -s "$file" ]] && ! refresh_routing "$config" "$file"; then
+    printf '%s\n' '{"version":3,"rules":[{"ip_cidr":["157.240.0.0/16"]}]}' > "$file"
+  fi
+  exec 3> >(watch_routing "$$" "$config" "$file" | /usr/sbin/scutil)
+  if [[ "$(/usr/bin/plutil -extract route.final raw "$config")" == direct ]]; then
+    # plutil -replace can insert a duplicate array entry on macOS. Delete
+    # then insert, and stream the private configuration without a second copy.
+    exec "$core" run -c stdin < <(
+      /usr/bin/plutil -remove route.rule_set.0 -o - "$config" |
+        /usr/bin/plutil -insert route.rule_set.0 -json \
+          '{"type":"local","tag":"minbot-domains","format":"source","path":"/Library/Application Support/MinBot Selective Proxy/routing.json"}' -o - -
+    )
+  fi
+  exec "$core" run -c "$config"
 }
 
 run_proxy() {
